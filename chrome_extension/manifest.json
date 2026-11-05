@@ -1,0 +1,58 @@
+{
+    "manifest_version": 3,
+    "name": "Local Coding Bridge",
+    "version": "0.3.0",
+    "description": "Connect ChatGPT, Claude.ai, Gemini, and DeepSeek conversations to your local Ubuntu coding bridge.",
+    "permissions": [
+        "storage",
+        "activeTab",
+        "clipboardWrite"
+    ],
+    "host_permissions": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://chat.deepseek.com/*",
+        "http://127.0.0.1:4317/*"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://chatgpt.com/*",
+                "https://chat.openai.com/*",
+                "https://claude.ai/*",
+                "https://chat.deepseek.com/*"
+            ],
+            "js": [
+                "interceptor.js"
+            ],
+            "world": "MAIN",
+            "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "https://chatgpt.com/*",
+                "https://chat.openai.com/*",
+                "https://gemini.google.com/*",
+                "http://localhost/*",
+                "https://claude.ai/*",
+                "https://chat.deepseek.com/*"
+            ],
+            "js": [
+                "content.js"
+            ],
+            "css": [
+                "content.css"
+            ],
+            "run_at": "document_idle"
+        }
+    ],
+    "action": {
+        "default_title": "Local Coding Bridge",
+        "default_popup": "popup.html"
+    }
+}

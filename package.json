@@ -1,0 +1,50 @@
+{
+  "name": "ghost-coding-bridge",
+  "version": "0.1.0",
+  "description": "Zero-token local bridge connecting CLI coding agents (Claude Code, Cursor, Aider) to browser-based AI chats (Claude.ai, ChatGPT, Gemini, DeepSeek)",
+  "type": "module",
+  "license": "MIT",
+  "author": "Manan Rajput <mananarajputko@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/devrajputmanan/ghost-coding-bridge.git"
+  },
+  "homepage": "https://github.com/devrajputmanan/ghost-coding-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/devrajputmanan/ghost-coding-bridge/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "ai-coding",
+    "chatgpt",
+    "claude",
+    "gemini",
+    "deepseek",
+    "coding-agent",
+    "developer-tools",
+    "zero-token"
+  ],
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test src/patch.test.js src/gateway.test.js src/server.test.js",
+    "test:unit": "node --test src/patch.test.js src/gateway.test.js",
+    "test:integration": "node --test src/server.test.js",
+    "parse": "node bin/parse-tool.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "diff": "^7.0.0",
+    "express": "^4.22.3",
+    "playwright": "^1.64.1",
+    "playwright-extra": "^4.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1"
+  }
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Coding Bridge</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">LOCAL DEVELOPMENT TOOL</p>
+      <h1>Local Coding Bridge</h1>
+      <p class="sub">A controlled bridge between browser-based AI chats and your repositories.</p>
+    </div>
+    <span class="pill"><span class="dot"></span> Local only</span>
+  </header>
+  <main>
+    <section class="notice">
+      <strong>Approval is required.</strong> Commands and file edits are queued for review. Nothing executes or changes until you approve it here.
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><h2>Projects</h2><p>Register a local repository folder.</p></div>
+      </div>
+      <form id="project-form" class="project-form">
+        <label>Project name <input id="project-name" placeholder="e.g. Dynamic Planner"></label>
+        <label>Absolute repository path <input id="project-path" required placeholder="/home/you/projects/my-app"></label>
+        <button type="submit">Add project</button>
+      </form>
+      <p class="hint">Use an absolute Linux path. The server does not clone repositories from URLs in this version.</p>
+      <div id="projects" class="projects"><p class="muted">Loading projects…</p></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><h2>Project explorer</h2><p id="selected-project-label">Choose a project to inspect its files.</p></div>
+        <button id="refresh-tree" class="secondary" disabled>Refresh tree</button>
+      </div>
+      <div class="explorer">
+        <pre id="tree" class="tree">No project selected.</pre>
+        <div class="file-reader">
+          <label>Relative file path <input id="read-path" placeholder="package.json"></label>
+          <button id="read-file" class="secondary" disabled>Read file</button>
+          <pre id="file-content" class="output">File contents will appear here.</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><h2>Test requests</h2><p>Simulate what the future extension will ask the bridge to do.</p></div>
+      </div>
+      <div class="request-grid">
+        <form id="command-form">
+          <h3>Request a command</h3>
+          <label>Command <input id="command-input" required value="npm --version"></label>
+          <label>Reason <input id="command-reason" value="Verify the package manager is available"></label>
+          <button type="submit">Queue for approval</button>
+        </form>
+        <form id="edit-form">
+          <h3>Propose a file edit</h3>
+          <label>Relative file path <input id="edit-path" required placeholder="src/example.txt"></label>
+          <label>New complete file contents <textarea id="edit-content" required rows="4" placeholder="Enter the complete proposed contents…"></textarea></label>
+          <label>Reason <input id="edit-reason" value="Test the approval-controlled edit workflow"></label>
+          <button type="submit">Propose edit</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><h2>Operations</h2><p>Review each requested command or edit individually.</p></div>
+        <button id="refresh-operations" class="secondary">Refresh</button>
+      </div>
+      <div id="operations"><p class="muted">Loading operations…</p></div>
+    </section>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </main>
+  <footer>Prototype v0.1 · Local-only · No model API integration</footer>
+  <script src="/app.js"></script>
+</body>
+</html>

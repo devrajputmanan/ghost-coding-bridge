@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Mock ChatGPT</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #f4f4f4; }
+        main { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; min-height: 500px; }
+        .message { margin-bottom: 20px; padding: 10px; border-bottom: 1px solid #eee; }
+    </style>
+</head>
+<body>
+    <main id="chat-container">
+        <div class="message" data-message-author-role="user">Hello!</div>
+        <div class="message" data-message-author-role="assistant">Hi there! How can I help you today?</div>
+    </main>
+    <div style="position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); width: 80%; display: flex; gap: 10px;">
+        <textarea id="prompt-textarea" style="flex: 1; height: 100px;"></textarea>
+        <button data-testid="send-button" aria-label="Send prompt">Send</button>
+    </div>
+</body>
+</html>

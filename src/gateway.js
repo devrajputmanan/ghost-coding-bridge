@@ -1,0 +1,621 @@
+import crypto from "node:crypto";
+
+export const MAX_TOOL_RESULT_LENGTH = 15000;
+
+const IGNORED_TOOLS = new Set([
+  "schedulewakeup",
+  "sendfeedback",
+  "deferredtoolplaceholder",
+  "artifact"
+]);
+
+/**
+ * Format Claude Code tool definitions into markdown instructions for ChatGPT.
+ *
+ * @param {Array<object>} tools Array of tool definitions from req.body.tools
+ * @returns {string} Formatted markdown string describing available tools and syntax
+ */
+export function formatToolsForPrompt(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return "";
+
+  const lines = [
+    "# Local Coding Bridge — CLI Assistant Instructions",
+    "You are helping me work on my local repository through the Local Coding Bridge. My terminal CLI is connected directly to this chat session.",
+    "",
+    "CRITICAL CONSTRAINTS & EXECUTION RULES:",
+    "1. YOU DO NOT HAVE CLOUD PYTHON, CODE INTERPRETER, OR ADVANCED DATA ANALYSIS IN THIS SESSION.",
+    "   - NEVER attempt to call python_user_visible.exec or write internal Python scripts.",
+    "   - All calculations, file reads, edits, testing, and git operations MUST be performed using local tools.",
+    "2. EMIT THE <tool_call> BLOCK DIRECTLY:",
+    "   - Never say 'I will run...' without providing the <tool_call> tags in that same turn.",
+    "   - Emitting <tool_call> automatically executes the command on the user's machine and returns the result.",
+    "3. Never tell the user to run commands manually if you can run them via <tool_call>.",
+    "",
+    "When you need to use a tool, output your request using this exact format:",
+    "<tool_call>",
+    '{"name": "ToolName", "input": {"param1": "value1"}}',
+    "</tool_call>",
+    "",
+    "Our local bridge software automatically intercepts the <tool_call> block from your response, executes it directly on my machine, and returns the real command output to you in the next message.",
+    "You do NOT need built-in OpenAI function calling: simply emitting the <tool_call> text block triggers local execution on my laptop.",
+    "",
+    "## Available Local Tools:"
+  ];
+
+  // Prioritize primary coding tools first: Bash, Read/View, Edit, Write, Glob, Grep
+  const priorityOrder = ["bash", "read", "view", "edit", "write", "glob", "grep"];
+  const sortedTools = [...tools]
+    .filter(t => t && t.name && !IGNORED_TOOLS.has(t.name.toLowerCase()))
+    .sort((a, b) => {
+      const aName = (a.name || "").toLowerCase();
+      const bName = (b.name || "").toLowerCase();
+      const aIdx = priorityOrder.indexOf(aName);
+      const bIdx = priorityOrder.indexOf(bName);
+      if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+      if (aIdx !== -1) return -1;
+      if (bIdx !== -1) return 1;
+      return aName.localeCompare(bName);
+    });
+
+  for (const tool of sortedTools) {
+    if (!tool || !tool.name) continue;
+    lines.push(`## Tool: ${tool.name}`);
+
+    // Keep description concise (max 300 chars, first paragraph) so prompt doesn't balloon to 80KB!
+    if (tool.description) {
+      const firstParagraph = tool.description.trim().split("\n\n")[0].trim();
+      const conciseDesc = firstParagraph.length > 300
+        ? firstParagraph.slice(0, 300).trim() + "..."
+        : firstParagraph;
+      lines.push(`Description: ${conciseDesc}`);
+    }
+
+    const schema = tool.input_schema || tool.parameters || {};
+    const props = schema.properties || {};
+    const required = new Set(schema.required || []);
+    const propKeys = Object.keys(props);
+    if (propKeys.length > 0) {
+      lines.push("Parameters:");
+      for (const key of propKeys) {
+        const p = props[key] || {};
+        const reqStr = required.has(key) ? "required" : "optional";
+        const typeStr = p.type || "any";
+        const rawDesc = (p.description || "").trim().split("\n")[0].trim();
+        const descStr = rawDesc ? `: ${rawDesc.slice(0, 150)}` : "";
+        lines.push(`  - ${key} (${typeStr}, ${reqStr})${descStr}`);
+      }
+    } else {
+      lines.push("Parameters: none");
+    }
+    lines.push("");
+  }
+
+  lines.push("## Example Tool Call:");
+  lines.push("<tool_call>");
+  lines.push('{"name": "Bash", "input": {"command": "git status"}}');
+  lines.push("</tool_call>");
+  lines.push("");
+  lines.push("## Rules:");
+  lines.push("1. To run terminal commands (e.g. git status, ls, npm test), ALWAYS emit <tool_call> with Tool: Bash.");
+  lines.push("2. To inspect or edit files, ALWAYS emit <tool_call> with Tool: Read, Edit, or Write.");
+  lines.push("3. Do not hesitate or claim tools are unavailable: our bridge reads the <tool_call> tags directly.");
+  lines.push("4. Inside <tool_call>, output ONLY valid JSON.");
+  lines.push("5. CRITICAL: NEVER attempt internal Python or data analysis. All executions must use <tool_call>.");
+  lines.push("6. If no local tool is needed, respond normally without <tool_call>.");
+
+  return lines.join("\n");
+}
+
+/**
+ * Clean internal tags (such as <system-reminder>) from message text.
+ *
+ * @param {string} text Raw text
+ * @returns {string} Cleaned text
+ */
+export function cleanMessageText(text) {
+  if (!text || typeof text !== "string") return "";
+  const cleaned = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+  return cleaned || text.trim();
+}
+
+/**
+ * Extract clean string text from user/assistant message content.
+ * Handles strings, text blocks, and tool_result blocks.
+ *
+ * @param {string|Array<object>} content Message content
+ * @returns {string} Extracted text
+ */
+export function extractMessageText(content) {
+  if (typeof content === "string") {
+    return cleanMessageText(content);
+  }
+  if (Array.isArray(content)) {
+    const parts = [];
+    for (const c of content) {
+      if (typeof c === "string") {
+        const cleaned = cleanMessageText(c);
+        if (cleaned) parts.push(cleaned);
+      } else if (c.type === "text") {
+        const cleaned = cleanMessageText(c.text || "");
+        if (cleaned) parts.push(cleaned);
+      } else if (c.type === "tool_result") {
+        let resultText = "";
+        if (typeof c.content === "string") {
+          resultText = c.content;
+        } else if (Array.isArray(c.content)) {
+          resultText = c.content
+            .map(b => (b.type === "text" ? b.text : typeof b === "string" ? b : JSON.stringify(b)))
+            .join("\n");
+        } else {
+          resultText = JSON.stringify(c.content ?? "");
+        }
+        resultText = resultText.trim();
+        if (resultText.length > MAX_TOOL_RESULT_LENGTH) {
+          resultText = resultText.slice(0, MAX_TOOL_RESULT_LENGTH) +
+            `\n\n[Output truncated: first ${MAX_TOOL_RESULT_LENGTH} characters shown. Full output is saved locally on machine.]`;
+        }
+        const header = c.is_error ? "[Tool Error]" : "[Tool Result]";
+        parts.push(`${header}:\n${resultText}`);
+      }
+    }
+    return parts.join("\n\n");
+  }
+  return cleanMessageText(String(content || ""));
+}
+
+/**
+ * Formats incoming Anthropic request body into a prompt for ChatGPT.
+ *
+ * @param {object} body Request body (messages, system, tools)
+ * @returns {string} Formatted prompt string
+ */
+export function formatMessagesForPrompt(body) {
+  const { messages = [], system, tools = [] } = body;
+
+  const hasTools = Array.isArray(tools) && tools.length > 0;
+  const toolsPrompt = hasTools ? formatToolsForPrompt(tools) : "";
+
+  // Initial turn: provide full schemas
+  if (messages.length <= 1) {
+    const text = messages.length === 1 ? extractMessageText(messages[0].content) : "";
+    if (toolsPrompt) {
+      return `${text}\n\n${toolsPrompt}`.trim();
+    }
+    return text.trim();
+  }
+
+  // Follow-up turns:
+  // In ChatGPT / Claude, the active chat retains past turns.
+  const latestMessage = messages[messages.length - 1];
+  if (latestMessage && latestMessage.role === "user") {
+    const text = extractMessageText(latestMessage.content);
+    if (text.trim()) {
+      if (hasTools) {
+        const isToolResult = text.startsWith("[Tool Result]") || text.startsWith("[Tool Error]");
+        if (isToolResult) {
+          return `${text.trim()}\n\n(Next step: If you need to run another command or inspect further, invoke the tool with <tool_call>{"name": "...", "input": {...}}</tool_call>. Do NOT use internal Python or data analysis. Emit <tool_call> directly. Otherwise, provide your final response to the user.)`.trim();
+        } else {
+          // New user prompt in an ongoing session:
+          return `${text.trim()}\n\n[Local Coding Bridge Reminder: You have local tools. To run commands or inspect/modify files, ALWAYS emit: <tool_call>{"name": "ToolName", "input": {...}}</tool_call>. Available tools: Bash(command), Read(file_path), Edit(file_path, old_string, new_string), Write(file_path, content), Glob(pattern), Grep(pattern). Example: <tool_call>{"name": "Bash", "input": {"command": "ls"}}</tool_call>. CRITICAL: You DO NOT have cloud Python or data analysis. NEVER use python_user_visible.exec. Emit <tool_call> directly.]`.trim();
+        }
+      }
+      return text.trim();
+    }
+  }
+
+  // Fallback: format turns
+  let prompt = "";
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    const role = m.role === "assistant" ? "Assistant" : "User";
+    const text = extractMessageText(m.content);
+    if (text) {
+      prompt += `${role}: ${text}\n\n`;
+    }
+  }
+  if (hasTools) {
+    prompt += `\n\n${toolsPrompt}`;
+  }
+
+  return prompt.trim();
+}
+
+/**
+ * Extracts balanced JSON objects from a string, handling strings and escapes.
+ *
+ * @param {string} str Raw input string
+ * @returns {Array<object>} Array of parsed JSON objects
+ */
+export function findJsonObjects(str) {
+  const results = [];
+  if (!str || typeof str !== "string") return results;
+
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === "{") {
+      let depth = 0;
+      let inString = false;
+      let escape = false;
+      for (let j = i; j < str.length; j++) {
+        const char = str[j];
+        if (escape) {
+          escape = false;
+          continue;
+        }
+        if (char === "\\") {
+          escape = true;
+          continue;
+        }
+        if (char === '"') {
+          inString = !inString;
+          continue;
+        }
+        if (!inString) {
+          if (char === "{") depth++;
+          else if (char === "}") {
+            depth--;
+            if (depth === 0) {
+              const candidate = str.slice(i, j + 1);
+              try {
+                const parsed = JSON.parse(candidate);
+                if (parsed && typeof parsed === "object" && (parsed.name || parsed.tool || parsed.function)) {
+                  results.push(parsed);
+                }
+              } catch {
+                try {
+                  const fixed = candidate.replace(/,\s*([}\]])/g, "$1");
+                  const parsed = JSON.parse(fixed);
+                  if (parsed && typeof parsed === "object" && (parsed.name || parsed.tool || parsed.function)) {
+                    results.push(parsed);
+                  }
+                } catch {}
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function escapeUnescapedQuotes(str) {
+  return str.replace(/(\\*)(")/g, (match, backslashes, quote) => {
+    if (backslashes.length % 2 === 1) return match;
+    return backslashes + "\\" + quote;
+  });
+}
+
+function escapeControlChars(str) {
+  return str
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t");
+}
+
+function unescapeJsonString(str) {
+  if (typeof str !== "string") return str;
+  return str
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\")
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\r")
+    .replace(/\\t/g, "\t");
+}
+
+function isCompleteToolCall(name, input) {
+  if (!name || typeof name !== "string") return false;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const n = name.trim().toLowerCase();
+  if (n === "edit" || n === "str_replace_editor") {
+    return (
+      ("old_string" in input || "old_str" in input) &&
+      ("new_string" in input || "new_str" in input)
+    );
+  }
+  if (n === "write") {
+    return ("content" in input || "text" in input) && ("file_path" in input || "path" in input);
+  }
+  if (n === "bash") {
+    return "command" in input || "cmd" in input;
+  }
+  return true;
+}
+
+/**
+ * Parses tool call JSON string into normalized { name, input }.
+ * Supports variations: markdown fences, arguments vs input, function wrapping, trailing commas.
+ *
+ * @param {string} str Raw tool call content inside tags
+ * @returns {{ name: string, input: object } | null}
+ */
+export function parseToolCallJson(str) {
+  if (!str || typeof str !== "string") return null;
+
+  // Clean tool tags, escape tags, and markdown code fences
+  let cleaned = str
+    .replace(/<\/?(?:tool_call|escape)>/gi, "")
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  let obj = null;
+  // 1. Try standard JSON.parse
+  try {
+    obj = JSON.parse(cleaned);
+  } catch {
+    // 2. Fix trailing commas: ,} -> } or ,] -> ]
+    try {
+      obj = JSON.parse(cleaned.replace(/,\s*([}\]])/g, "$1"));
+    } catch {
+      // 3. Fix invalid backslash escapes (e.g. \|, \(, \), \+, \s, \d in shell regexes)
+      try {
+        obj = JSON.parse(cleaned.replace(/\\([^"\\\/bfnrtu])/g, "\\\\$1"));
+      } catch {
+        // 4. Fix both invalid escapes AND trailing commas
+        try {
+          obj = JSON.parse(
+            cleaned
+              .replace(/\\([^"\\\/bfnrtu])/g, "\\\\$1")
+              .replace(/,\s*([}\]])/g, "$1")
+          );
+        } catch {
+          // 5. Fix unescaped quotes & literal control characters inside string properties using positive lookahead
+          try {
+            const propRegex = /("([a-zA-Z0-9_]+)"\s*:\s*")([\s\S]*?)("(?=\s*,\s*"[a-zA-Z0-9_]+"\s*:|\s*\}\s*\}|\s*\}\s*$|\s*$))/g;
+            const fixedQuotes = cleaned
+              .replace(/\\([^"\\\/bfnrtu])/g, "\\\\$1")
+              .replace(/,\s*([}\]])/g, "$1")
+              .replace(propRegex, (_match, prefix, _key, inner, suffix) => {
+                return prefix + escapeControlChars(escapeUnescapedQuotes(inner)) + suffix;
+              });
+            obj = JSON.parse(fixedQuotes);
+          } catch {
+            // 6. Find any balanced JSON object inside the string
+            const found = findJsonObjects(cleaned);
+            if (found.length > 0) {
+              obj = found[found.length - 1];
+            } else {
+              // 7. Regex extraction of tool name and all fields as resilient fallback
+              const nameMatch = cleaned.match(/"(?:name|tool|tool_name)"\s*:\s*"([^"]+)"/i);
+              if (nameMatch) {
+                const name = nameMatch[1].trim();
+                const fieldRegex = /"([a-zA-Z0-9_]+)"\s*:\s*(?:"([\s\S]*?)"|(-?\d+(?:\.\d+)?|true|false|null))(?=\s*,\s*"[a-zA-Z0-9_]+"\s*:|\s*\}\s*\}|\s*\}\s*$|\s*$)/g;
+                let m;
+                const fields = {};
+                while ((m = fieldRegex.exec(cleaned)) !== null) {
+                  const key = m[1];
+                  if (key !== "name" && key !== "tool" && key !== "type" && key !== "tool_name") {
+                    let val = m[2] !== undefined ? unescapeJsonString(m[2]) : m[3];
+                    if (val === "true") val = true;
+                    else if (val === "false") val = false;
+                    else if (val === "null") val = null;
+                    else if (/^-?\d+(\.\d+)?$/.test(val)) val = Number(val);
+                    fields[key] = val;
+                  }
+                }
+                if (Object.keys(fields).length > 0) {
+                  obj = { name, input: fields };
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!obj || typeof obj !== "object") return null;
+
+  const name = obj.name || obj.tool || obj.function?.name || obj.tool_name;
+  if (!name || typeof name !== "string") return null;
+
+  let input = obj.input ?? obj.arguments ?? obj.args ?? obj.parameters ?? obj.function?.arguments ?? {};
+  if (typeof input === "string") {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      input = { command: input };
+    }
+  }
+
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    input = { value: input };
+  }
+
+  if (!isCompleteToolCall(name, input)) {
+    return null;
+  }
+
+  return { name: name.trim(), input };
+}
+
+/**
+ * Extracts tool calls from assistant text.
+ * Returns clean user-facing text and array of parsed tool calls.
+ *
+ * @param {string} rawText Raw assistant output from ChatGPT
+ * @returns {{ text: string, toolCalls: Array<{ name: string, input: object }> }}
+ */
+export function parseToolCallsFromText(rawText) {
+  if (!rawText || typeof rawText !== "string") {
+    return { text: "", toolCalls: [] };
+  }
+
+  function cleanRemainingText(raw) {
+    const firstTag = raw.search(/<tool_call|<escape|BEGIN_LOCAL_TOOL_REQUEST|```(?:tool_call|tool)/i);
+    const textPart = firstTag >= 0 ? raw.slice(0, firstTag) : raw;
+    return textPart.replace(/<\/?(?:tool_call|escape)>/gi, "").trim();
+  }
+
+  const toolCalls = [];
+
+  // Pattern 1: <tool_call>...</tool_call>
+  const tagRegex = /<tool_call[^>]*>([\s\S]*?)<\/tool_call>/gi;
+  let match;
+  while ((match = tagRegex.exec(rawText)) !== null) {
+    const inner = match[1].trim();
+    const parsed = parseToolCallJson(inner);
+    if (parsed) {
+      toolCalls.push(parsed);
+    }
+  }
+
+  if (toolCalls.length > 0) {
+    return { text: cleanRemainingText(rawText), toolCalls };
+  }
+
+  // Fallback for malformed / nested / unclosed <tool_call> tags
+  const openTagMatch = rawText.match(/<tool_call[^>]*>/i);
+  if (openTagMatch) {
+    const firstOpenIndex = openTagMatch.index;
+    const afterOpenIndex = firstOpenIndex + openTagMatch[0].length;
+    const lastCloseIndex = rawText.lastIndexOf("</tool_call>");
+    if (lastCloseIndex > firstOpenIndex) {
+      const inner = rawText.slice(afterOpenIndex, lastCloseIndex).trim();
+      const parsed = parseToolCallJson(inner);
+      if (parsed) {
+        toolCalls.push(parsed);
+        return { text: cleanRemainingText(rawText), toolCalls };
+      }
+    } else {
+      // Fallback for unclosed <tool_call> tag (e.g. omitted </tool_call> at end of turn)
+      const inner = rawText.slice(afterOpenIndex).trim();
+      const parsed = parseToolCallJson(inner);
+      if (parsed) {
+        toolCalls.push(parsed);
+        return { text: cleanRemainingText(rawText), toolCalls };
+      }
+    }
+  }
+
+  // Pattern 2: BEGIN_LOCAL_TOOL_REQUEST ... END_LOCAL_TOOL_REQUEST
+  const lcbMarkerRegex = /BEGIN_LOCAL_TOOL_REQUEST([\s\S]*?)END_LOCAL_TOOL_REQUEST/gi;
+  while ((match = lcbMarkerRegex.exec(rawText)) !== null) {
+    const inner = match[1].trim();
+    const parsed = parseToolCallJson(inner);
+    if (parsed) {
+      toolCalls.push(parsed);
+    }
+  }
+
+  if (toolCalls.length > 0) {
+    return { text: cleanRemainingText(rawText), toolCalls };
+  }
+
+  // Pattern 3: ```tool_call ... ```
+  const codeBlockRegex = /```(?:tool_call|tool-call|tool)\s*([\s\S]*?)```/gi;
+  while ((match = codeBlockRegex.exec(rawText)) !== null) {
+    const inner = match[1].trim();
+    const parsed = parseToolCallJson(inner);
+    if (parsed) {
+      toolCalls.push(parsed);
+    }
+  }
+
+  if (toolCalls.length > 0) {
+    return { text: cleanRemainingText(rawText), toolCalls };
+  }
+
+  // Pattern 4: Fallback for malformed tags, <escape> wrappers, or interleaved blocks
+  const foundObjects = findJsonObjects(rawText);
+  if (foundObjects.length > 0) {
+    for (const rawObj of foundObjects) {
+      const parsed = parseToolCallJson(JSON.stringify(rawObj));
+      if (parsed) {
+        toolCalls.push(parsed);
+      }
+    }
+    if (toolCalls.length > 0) {
+      return { text: cleanRemainingText(rawText), toolCalls };
+    }
+  }
+
+  return { text: cleanRemainingText(rawText), toolCalls: [] };
+}
+
+/**
+ * Processes incoming streaming chunks, emitting content_block_delta for text
+ * while withholding any tool_call XML tags so they don't leak into the terminal.
+ *
+ * @param {object} job Active pending job
+ */
+export function forwardStreamChunks(job) {
+  const full = job.bufferedText;
+  const toolCallMatch = full.search(/<tool_call|<escape|BEGIN_LOCAL_TOOL_REQUEST|```(?:tool_call|tool-call|tool)/i);
+
+  let streamLimit = full.length;
+  if (toolCallMatch >= 0) {
+    streamLimit = toolCallMatch;
+  } else {
+    // Check if full ends with a partial prefix of tool call or escape markers
+    const prefixMatch = full.match(/<tool_?c?a?l?l?>?$/i) ||
+                        full.match(/<esc?a?p?e?>?$/i) ||
+                        full.match(/BEGIN_?L?O?C?A?L?_?T?O?O?L?_?R?E?Q?U?E?S?T?$/i) ||
+                        full.match(/```t?o?o?l?_?c?a?l?l?$/i);
+    if (prefixMatch) {
+      streamLimit = full.length - prefixMatch[0].length;
+    }
+  }
+
+  if (streamLimit > job.streamedTextLength) {
+    const textDelta = full.slice(job.streamedTextLength, streamLimit);
+    if (textDelta) {
+      if (!job.textBlockStarted) {
+        job.textBlockStarted = true;
+        job.textBlockIndex = job.blockIndex++;
+        job.res.write(`event: content_block_start\ndata: ${JSON.stringify({
+          type: "content_block_start",
+          index: job.textBlockIndex,
+          content_block: { type: "text", text: "" }
+        })}\n\n`);
+      }
+
+      job.res.write(`event: content_block_delta\ndata: ${JSON.stringify({
+        type: "content_block_delta",
+        index: job.textBlockIndex,
+        delta: { type: "text_delta", text: textDelta }
+      })}\n\n`);
+
+      job.streamedTextLength = streamLimit;
+    }
+  }
+}
+
+/**
+ * Normalizes and deduplicates incoming streaming chunks against the existing buffer.
+ * Strips exact duplicates, full cumulative snapshots, and suffix-prefix overlaps.
+ *
+ * @param {string} bufferedText Cumulative text buffered so far
+ * @param {string} incomingChunk New chunk received from browser
+ * @returns {string} Deduplicated chunk
+ */
+export function deduplicateChunk(bufferedText, incomingChunk) {
+  if (!bufferedText || !incomingChunk) return incomingChunk;
+
+  // 1. Exact duplicate or buffer already ends with this chunk
+  if (bufferedText === incomingChunk || bufferedText.endsWith(incomingChunk)) {
+    return "";
+  }
+
+  // 2. Full cumulative snapshot (chunk starts with buffer)
+  if (incomingChunk.length > bufferedText.length && incomingChunk.startsWith(bufferedText)) {
+    return incomingChunk.slice(bufferedText.length);
+  }
+
+  // 3. Stale snapshot (buffer already starts with chunk)
+  if (bufferedText.startsWith(incomingChunk)) {
+    return "";
+  }
+
+  // 4. Suffix-prefix overlap (min 3 chars)
+  const maxOverlap = Math.min(bufferedText.length, incomingChunk.length);
+  for (let len = maxOverlap; len >= 3; len--) {
+    const suffix = bufferedText.slice(-len);
+    if (incomingChunk.startsWith(suffix)) {
+      return incomingChunk.slice(len);
+    }
+  }
+
+  return incomingChunk;
+}

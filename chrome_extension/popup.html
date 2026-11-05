@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Local Coding Bridge</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+    <main>
+        <h1>Local Coding Bridge</h1>
+        <p class="subtitle">Connect this extension to your Ubuntu bridge.</p>
+
+        <label for="token">Local bridge token</label>
+        <input id="token" type="password" autocomplete="off" spellcheck="false"
+            placeholder="Paste token from data/extension-token.txt">
+
+        <div class="buttons">
+            <button id="save">Save token & test</button>
+            <button id="test" class="secondary">Test connection</button>
+        </div>
+
+        <button id="clear" class="danger">Forget saved token</button>
+
+        <div id="status" role="status">Token not checked yet.</div>
+
+        <p class="note">
+            The token is stored in Chrome extension storage.
+            Do not paste it into your AI conversation.
+        </p>
+    </main>
+    <script src="popup.js"></script>
+</body>
+
+</html>
