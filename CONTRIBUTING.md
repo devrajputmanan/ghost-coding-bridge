@@ -60,6 +60,19 @@ npm test
 
 ---
 
+## 🎯 Finding Something to Work On
+
+Check out our [Roadmap & Good First Issues](README.md#️-roadmap--planned-capabilities-good-first-issues) in the README for prioritized features such as:
+- Multi-agent concurrency & dynamic provider failover
+- Side-channel `/btw` notes support
+- In-browser HUD execution visualization
+- Automatic tab spawning and thread recycling
+- Tolerant AST parsing & micro-prompt autofix for tool requests
+
+You can also browse or open discussions in [GitHub Issues](https://github.com/devrajputmanan/ghost-coding-bridge/issues).
+
+---
+
 ## 📋 Pull Request Process
 
 1. **Branch naming**: Use descriptive branches like `feat/provider-support`, `fix/gemini-parser`, or `docs/readme-clarification`.

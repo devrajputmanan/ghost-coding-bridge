@@ -123,6 +123,40 @@ npm run parse
 
 ---
 
+## 🗺️ Roadmap & Planned Capabilities (Good First Issues)
+
+Looking to contribute? Here are key active initiatives where Ghost Coding Bridge is expanding:
+
+### 1. 🤖 Multi-Agent & Cross-Provider Orchestration
+- [ ] **Concurrent Agent Sessions:** Allow multiple CLI agents (e.g., Claude Code, Cursor, and Aider) to operate simultaneously by multiplexing requests to dedicated provider tabs.
+- [ ] **Dynamic Provider Failover:** Automatic fallback routing to alternative browser tabs (e.g., failing over from Claude to DeepSeek R1 or Gemini 2.5) if a provider hits web rate limits.
+- [ ] **Specialized Model Formatting:** Auto-tune tool instruction payloads per provider (e.g., XML tool calls for Claude, compact JSON for ChatGPT, markdown code blocks for DeepSeek).
+
+### 2. 💬 `/btw` Tag & Side-Channel Steering Support
+- [ ] **Out-of-Band Developer Notes:** Support passing ephemeral `/btw <note>` side-channel remarks from the CLI to the browser model without polluting core agent memory or triggering false tool invocations.
+- [ ] **Mid-Session Steering Prompts:** Allow user injection of live guidance directly through the browser overlay panel into the active agent loop.
+
+### 3. 📊 In-Browser Context HUD & Real-Time Visualization
+- [ ] **Live Execution Badges:** Render real-time status chips in the web interface (e.g., `⚡ Running Bash: git status`, `📝 Editing file (3 hunks)`, `✅ Completed`) so you can watch CLI agent actions unfold visually.
+- [ ] **Diff & Patch Inspector:** In-browser modal to inspect unified diffs and proposed changes with syntax highlighting before execution.
+- [ ] **Turn & Context Health Meter:** Visual overlay showing active session turns, DOM payload size, and recommendations for thread rotation.
+
+### 4. 🗂️ Automatic Tab Lifecycle & Dynamic Tab Spawning
+- [ ] **Automated Tab Spawning:** Programmatically open fresh provider tabs via Chrome Extension background APIs (`chrome.tabs.create`) when long sessions exceed context limits.
+- [ ] **Session Re-Attachment:** Persistently map CLI conversation IDs to browser thread URLs (`https://.../c/<id>`), enabling instant resumption across browser restarts.
+- [ ] **Background Tab Recycling:** Automatically close idle background tabs or rotate saturated threads to prevent memory leaks.
+
+### 5. 🩹 Self-Healing Parser & Advanced Autofix Engine
+- [ ] **Tolerant AST Repair:** Expand regex auto-repair with fuzzy AST parsing to effortlessly repair unescaped quotes in regexes, raw SQL queries, and broken multi-line string properties.
+- [ ] **Micro-Prompt Auto-Retry:** If a model outputs completely unparseable syntax, immediately dispatch a sub-second local correction prompt to recover the tool call before Claude Code aborts.
+- [ ] **Batch Tool Call Splitting:** Gracefully isolate and execute valid tool calls when the model emits mixed-validity multi-tool batches.
+
+### 6. ⚙️ Claude Code Auto-Mode Classifier Support
+- [ ] Implement the [Claude Code Auto Mode Classifier Billing](https://code.claude.com/docs/en/auto-mode-classifier-billing) endpoint to support full unprompted `claude --permission-mode auto`.
+- [ ] Add local fast-path heuristic classifiers to handle simple read-only permission checks without browser roundtrips.
+
+---
+
 ## 🔒 Security & Privacy
 
 - **Localhost Only:** The server binds exclusively to `127.0.0.1`. Never expose this port to public networks.
