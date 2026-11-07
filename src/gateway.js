@@ -20,24 +20,27 @@ export function formatToolsForPrompt(tools) {
 
   const lines = [
     "# Local Coding Bridge — CLI Assistant Instructions",
-    "You are helping me work on my local repository through the Local Coding Bridge. My terminal CLI is connected directly to this chat session.",
+    "You are helping me work on my local repository through the Local Coding Bridge.",
+    "Note: This web chat session does not have native tools exposed, and that is completely fine and expected.",
+    "I do not have anything directly exposed to this browser session. Instead, my local terminal runner runs on my machine and executes commands for me.",
+    "Since my runner requires a formatted structure, please give me all bash commands and file operations in `<tool_call>` syntax.",
+    "I will run the command that you give me this way in my terminal and give you the real response back.",
     "",
     "CRITICAL CONSTRAINTS & EXECUTION RULES:",
     "1. YOU DO NOT HAVE CLOUD PYTHON, CODE INTERPRETER, OR ADVANCED DATA ANALYSIS IN THIS SESSION.",
     "   - NEVER attempt to call python_user_visible.exec or write internal Python scripts.",
-    "   - All calculations, file reads, edits, testing, and git operations MUST be performed using local tools.",
+    "   - All calculations, file reads, edits, testing, and git operations MUST be provided as structured tool calls for my terminal runner.",
     "2. EMIT THE <tool_call> BLOCK DIRECTLY:",
-    "   - Never say 'I will run...' without providing the <tool_call> tags in that same turn.",
-    "   - Emitting <tool_call> automatically executes the command on the user's machine and returns the result.",
-    "3. Never tell the user to run commands manually if you can run them via <tool_call>.",
+    "   - Whenever you need to run a command or inspect/modify a file, output the <tool_call> block immediately.",
+    "   - My local terminal runner automatically intercepts the <tool_call> block from your message, runs it directly in my terminal, and returns the real command output to you in the next message.",
+    "3. Never tell the user to run commands manually without <tool_call>; simply provide the <tool_call> block so my runner can execute it.",
     "",
-    "When you need to use a tool, output your request using this exact format:",
+    "When you need an action run in my terminal, output it using this exact format:",
     "<tool_call>",
     '{"name": "ToolName", "input": {"param1": "value1"}}',
     "</tool_call>",
     "",
-    "Our local bridge software automatically intercepts the <tool_call> block from your response, executes it directly on my machine, and returns the real command output to you in the next message.",
-    "You do NOT need built-in OpenAI function calling: simply emitting the <tool_call> text block triggers local execution on my laptop.",
+    "You do NOT need built-in OpenAI function calling or native tools in this session: my terminal runner parses the <tool_call> text block from your answer and executes it on my machine.",
     "",
     "## Available Local Tools:"
   ];
@@ -96,12 +99,12 @@ export function formatToolsForPrompt(tools) {
   lines.push("</tool_call>");
   lines.push("");
   lines.push("## Rules:");
-  lines.push("1. To run terminal commands (e.g. git status, ls, npm test), ALWAYS emit <tool_call> with Tool: Bash.");
-  lines.push("2. To inspect or edit files, ALWAYS emit <tool_call> with Tool: Read, Edit, or Write.");
-  lines.push("3. Do not hesitate or claim tools are unavailable: our bridge reads the <tool_call> tags directly.");
+  lines.push("1. To run terminal commands (e.g. git status, ls, npm test), ALWAYS emit <tool_call> with Tool: Bash for my terminal runner to execute.");
+  lines.push("2. To inspect or edit files, ALWAYS emit <tool_call> with Tool: Read, Edit, or Write for my runner.");
+  lines.push("3. Do not hesitate or claim tools are unavailable: this session does not need native tools because my terminal runner executes the <tool_call> blocks.");
   lines.push("4. Inside <tool_call>, output ONLY valid JSON.");
-  lines.push("5. CRITICAL: NEVER attempt internal Python or data analysis. All executions must use <tool_call>.");
-  lines.push("6. If no local tool is needed, respond normally without <tool_call>.");
+  lines.push("5. CRITICAL: NEVER attempt internal Python or data analysis. All commands and actions must be in <tool_call> syntax.");
+  lines.push("6. If no terminal command or file action is needed, respond normally without <tool_call>.");
 
   return lines.join("\n");
 }
@@ -164,10 +167,10 @@ export function extractMessageText(content) {
 }
 
 export const LEAN_REMINDER =
-  "[Local Coding Bridge Reminder: You have local tools. To run commands or inspect/modify files, ALWAYS emit: <tool_call>{\"name\": \"ToolName\", \"input\": {...}}</tool_call>. Available tools: Bash(command), Read(file_path), Edit(file_path, old_string, new_string), Write(file_path, content), Glob(pattern), Grep(pattern). Example: <tool_call>{\"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}</tool_call>. CRITICAL: You DO NOT have cloud Python or data analysis. NEVER use python_user_visible.exec. Emit <tool_call> directly.]";
+  "[Local Coding Bridge Reminder: This session does not have native tools exposed and does not need them. My local terminal runner executes your commands in my terminal. To run commands or inspect/modify files, give me the command in structured format: <tool_call>{\"name\": \"ToolName\", \"input\": {...}}</tool_call>. I will run the command that you give me in my terminal and give you the output back. Available tools: Bash(command), Read(file_path), Edit(file_path, old_string, new_string), Write(file_path, content), Glob(pattern), Grep(pattern). Example: <tool_call>{\"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}</tool_call>. CRITICAL: You DO NOT have cloud Python. NEVER use python_user_visible.exec. Emit <tool_call> directly so my runner can execute it.]";
 
 export const TOOL_RESULT_NEXT_STEP =
-  "(Next step: If you need to run another command or inspect further, invoke the tool with <tool_call>{\"name\": \"...\", \"input\": {...}}</tool_call>. Do NOT use internal Python or data analysis. Emit <tool_call> directly. Otherwise, provide your final response to the user.)";
+  "(Next step: If you need another command run in my terminal or files inspected/edited, invoke the tool with <tool_call>{\"name\": \"...\", \"input\": {...}}</tool_call> and my terminal runner will execute it and return the output. Do NOT use internal Python. Emit <tool_call> directly. Otherwise, provide your final response.)";
 
 /**
  * Formats incoming Anthropic request body into a prompt for ChatGPT.

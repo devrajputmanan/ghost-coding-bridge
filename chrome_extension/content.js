@@ -35,7 +35,11 @@
 
 
     const INSTRUCTIONS = (projectId, projectName, mode = "standard") => `
-You are helping me work on a local repository through the Local Coding Bridge Chrome extension.
+You are helping me work on a local repository through the Local Coding Bridge.
+Note: This chat session does not have native tools exposed, and that is completely expected and fine.
+I run all commands and file operations in my local terminal using my local runner.
+Since my runner requires a formatted structure, please provide any terminal commands, file reads, or patch proposals in the structured request format below.
+I will run the command that you provide this way in my terminal and give you the real response back.
 
 Selected project: ${projectName}
 Project ID: ${projectId}
