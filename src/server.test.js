@@ -1182,6 +1182,39 @@ describe("AI Provider Gateway (/v1)", () => {
     ws.close();
   });
 
+  test("POST /v1/messages fast-paths conversation compaction without browser connection", async () => {
+    const compactPrompt =
+      "Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions.\n" +
+      "Before providing your final summary, wrap your analysis in <analysis> tags.\n" +
+      "In your analysis process:\n1. Chronologically analyze each message...\n" +
+      "Your summary should include the following sections:\n1. **Primary Request and Intent:**\n2. **Key Technical Concepts:**\n3. **Files and Code Sections:**\n4. **Problem Solving:**\n5. **Pending Tasks:**\n6. **Current Work:**";
+
+    const res = await fetch(`http://127.0.0.1:${PORT}/v1/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        stream: false,
+        messages: [
+          { role: "user", content: "Implement feature X in src/server.js" },
+          { role: "assistant", content: "Done" },
+          { role: "user", content: compactPrompt }
+        ]
+      })
+    });
+
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.stop_reason, "end_turn");
+    const text = body.content[0].text;
+    assert.ok(text.includes("<analysis>"));
+    assert.ok(text.includes("## 1. Primary Request and Intent"));
+    assert.ok(text.includes("Implement feature X in src/server.js"));
+    assert.ok(text.includes("## 3. Files and Code Sections"));
+    assert.ok(text.includes("src/server.js"));
+    assert.ok(text.includes("## 6. Current Work"));
+  });
+
   test("REPEAT_FIRST_PROMPT_FEATURE=true preserves legacy behavior of repeating full schema", async () => {
     const legacyPort = 4319;
     const legacyBase = `http://127.0.0.1:${legacyPort}`;

@@ -18,7 +18,9 @@ import {
   globalSessionTracker,
   parseToolCallsFromText,
   forwardStreamChunks,
-  deduplicateChunk
+  deduplicateChunk,
+  isCompactionRequest,
+  generateConversationSummary
 } from "./gateway.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -879,6 +881,8 @@ wss.on("connection", (ws, req) => {
       } else if (data.type === "RESET_SESSION") {
         globalSessionTracker.reset();
         console.log("[LCB Gateway] Session reset requested by browser tab");
+      } else if (data.type === "TAB_CONTEXT_RESET") {
+        console.log(`[LCB Gateway] Browser tab (${data.provider || "chatgpt"}) rotated context due to: ${data.reason || "context_window_full"}`);
       } else {
         console.log("[LCB Gateway] Received from browser:", data.type, data.id);
       }
@@ -1252,6 +1256,62 @@ app.post(["/v1/messages", "/messages"], (req, res) => {
         model,
         stop_reason: "end_turn",
         usage: { input_tokens: 5, output_tokens: 0 }
+      });
+    }
+  }
+
+  // 3. Fast-path Claude Code conversation compaction (/compact & autocompact):
+  if (isCompactionRequest(lastTurnText, prompt)) {
+    console.log("[LCB Gateway] Fast-pathing conversation compaction locally without blocking browser");
+    const summaryText = generateConversationSummary(messages);
+    if (isStreaming) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+      res.write(`event: message_start\ndata: ${JSON.stringify({
+        type: "message_start",
+        message: {
+          id: `msg_${jobId}`,
+          type: "message",
+          role: "assistant",
+          content: [],
+          model,
+          stop_reason: null,
+          usage: { input_tokens: 100, output_tokens: Math.max(1, Math.ceil(summaryText.length / 4)) }
+        }
+      })}\n\n`);
+      res.write(`event: content_block_start\ndata: ${JSON.stringify({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" }
+      })}\n\n`);
+      res.write(`event: content_block_delta\ndata: ${JSON.stringify({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: summaryText }
+      })}\n\n`);
+      res.write(`event: content_block_stop\ndata: ${JSON.stringify({
+        type: "content_block_stop",
+        index: 0
+      })}\n\n`);
+      res.write(`event: message_delta\ndata: ${JSON.stringify({
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: Math.max(1, Math.ceil(summaryText.length / 4)) }
+      })}\n\n`);
+      res.write(`event: message_stop\ndata: ${JSON.stringify({
+        type: "message_stop"
+      })}\n\n`);
+      return res.end();
+    } else {
+      return res.json({
+        id: `msg_${jobId}`,
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: summaryText }],
+        model,
+        stop_reason: "end_turn",
+        usage: { input_tokens: 100, output_tokens: Math.max(1, Math.ceil(summaryText.length / 4)) }
       });
     }
   }

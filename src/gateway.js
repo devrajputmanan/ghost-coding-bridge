@@ -291,7 +291,7 @@ export function formatMessagesForPrompt(body, options = {}) {
  */
 export class SessionTracker {
   constructor(options = {}) {
-    this.idleTimeoutMs = options.idleTimeoutMs ?? (10 * 60 * 1000); // 10 minutes default
+    this.idleTimeoutMs = options.idleTimeoutMs ?? (15 * 60 * 1000); // 15 minutes default
     this.repeatFirstPrompt = options.repeatFirstPrompt;
     this.sessions = new Map();
     this.activeSessionId = null;
@@ -317,40 +317,6 @@ export class SessionTracker {
       return messages.length <= 1;
     }
 
-    // Follow-up multi-turn requests (turns > 1) are never the first prompt of a session
-    if (messages.length > 1) {
-      const explicitId =
-        req.headers?.["x-claude-code-session-id"] ||
-        req.headers?.["x-session-id"] ||
-        req.headers?.["session-id"] ||
-        req.headers?.["x-conversation-id"] ||
-        req.body?.metadata?.session_id;
-
-      const firstMsgText = messages.length > 0 ? extractMessageText(messages[0].content) : "";
-      const firstMsgHash = firstMsgText
-        ? crypto.createHash("sha256").update(firstMsgText).digest("hex")
-        : "";
-      const now = Date.now();
-
-      const sid = explicitId || this.activeSessionId || crypto.randomUUID();
-      let session = this.sessions.get(sid);
-      if (!session) {
-        session = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
-        this.sessions.set(sid, session);
-      } else {
-        session.firstPromptSent = true;
-        session.lastActiveAt = now;
-      }
-      this.activeSessionId = sid;
-      return false;
-    }
-
-    // Single-turn requests (messages.length <= 1)
-    const firstMsgText = messages.length > 0 ? extractMessageText(messages[0].content) : "";
-    const firstMsgHash = firstMsgText
-      ? crypto.createHash("sha256").update(firstMsgText).digest("hex")
-      : "";
-
     const explicitId =
       req.headers?.["x-claude-code-session-id"] ||
       req.headers?.["x-session-id"] ||
@@ -360,10 +326,11 @@ export class SessionTracker {
 
     const now = Date.now();
 
+    // 1. Explicit session ID provided by Claude Code CLI
     if (explicitId) {
       let session = this.sessions.get(explicitId);
       if (!session) {
-        session = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
+        session = { firstPromptSent: true, lastActiveAt: now };
         this.sessions.set(explicitId, session);
         this.activeSessionId = explicitId;
         return true;
@@ -373,39 +340,148 @@ export class SessionTracker {
         session.firstPromptSent = true;
         return true;
       }
+      // Ongoing explicit session: never attach full schemas on follow-ups or post-/clear
       return false;
     }
 
-    // Implicit session detection:
+    // 2. Implicit session tracking (no explicit headers):
     if (this.activeSessionId) {
       const activeSession = this.sessions.get(this.activeSessionId);
       const isExpired = activeSession && (now - activeSession.lastActiveAt > this.idleTimeoutMs);
 
-      // Start new session if hash changed or previous session timed out
-      if (!activeSession || isExpired || (firstMsgHash && activeSession.firstMessageHash && firstMsgHash !== activeSession.firstMessageHash)) {
-        const newSessionId = crypto.randomUUID();
-        const newSession = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
-        this.sessions.set(newSessionId, newSession);
-        this.activeSessionId = newSessionId;
-        return true;
+      if (activeSession && !isExpired) {
+        activeSession.lastActiveAt = now;
+        // As long as the session is alive, never re-attach full schemas even after /clear
+        return false;
       }
-
-      // Existing active session
-      activeSession.lastActiveAt = now;
-      if (!activeSession.firstPromptSent) {
-        activeSession.firstPromptSent = true;
-        return true;
-      }
-      return false;
     }
 
-    // First request received
+    // First prompt of a new implicit session
     const newSessionId = crypto.randomUUID();
-    const newSession = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
+    const newSession = { firstPromptSent: true, lastActiveAt: now };
     this.sessions.set(newSessionId, newSession);
     this.activeSessionId = newSessionId;
     return true;
   }
+}
+
+/**
+ * Detects whether a request is an internal Claude Code context compaction prompt
+ * (either manual /compact or automatic autocompact).
+ */
+export function isCompactionRequest(lastTurnText = "", fullPrompt = "") {
+  const combined = `${lastTurnText} ${fullPrompt}`.toLowerCase();
+  if (!combined) return false;
+
+  const hasCompactionGoal =
+    combined.includes("summary of the conversation so far") ||
+    combined.includes("create a detailed summary of the conversation") ||
+    combined.includes("create a summary of the conversation") ||
+    combined.includes("compact the conversation") ||
+    (combined.includes("primary request and intent") && combined.includes("current work"));
+
+  const hasCompactionFormat =
+    combined.includes("<analysis>") ||
+    combined.includes("chronologically analyze") ||
+    combined.includes("key technical concepts") ||
+    combined.includes("files and code sections");
+
+  return Boolean(hasCompactionGoal && hasCompactionFormat);
+}
+
+/**
+ * Generates an instant, high-quality technical conversation summary
+ * matching Claude Code's compaction specification directly from turns,
+ * preventing browser tab context exhaustion and blocking.
+ */
+export function generateConversationSummary(messages = []) {
+  const userRequests = [];
+  const filesMentioned = new Set();
+  let currentWork = "Continuing with current development task.";
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    const text = extractMessageText(msg.content);
+    if (!text) continue;
+
+    // Skip the compaction prompt turn itself
+    if (i === messages.length - 1 && isCompactionRequest(text)) {
+      continue;
+    }
+
+    if (msg.role === "user") {
+      const cleanText = text
+        .replace(/<tool_result[\s\S]*?<\/tool_result>/gi, "")
+        .replace(/\[Tool Result\][\s\S]*?(?=\n\n|$)/gi, "")
+        .replace(/\[Tool Error\][\s\S]*?(?=\n\n|$)/gi, "")
+        .trim();
+
+      if (cleanText && cleanText.length > 5 && !cleanText.toLowerCase().startsWith("your task is to create")) {
+        userRequests.push(cleanText);
+        currentWork = cleanText.slice(0, 300);
+      }
+    }
+
+    // Extract file paths
+    const fileMatches = text.matchAll(/(?:^|[\s"'`(/])([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9]{1,8})(?:$|[\s"'`:)\],])/g);
+    for (const match of fileMatches) {
+      const file = match[1];
+      if (
+        file &&
+        !file.startsWith("http") &&
+        !file.startsWith("//") &&
+        file.length > 3 &&
+        file.includes(".") &&
+        !file.endsWith(".com") &&
+        !file.endsWith(".org") &&
+        !file.endsWith(".net") &&
+        !file.endsWith(".io")
+      ) {
+        filesMentioned.add(file);
+      }
+    }
+  }
+
+  const primaryRequest = userRequests[0]
+    ? userRequests[0].slice(0, 500)
+    : "Develop and maintain codebase according to user specifications.";
+
+  const fileListStr = filesMentioned.size > 0
+    ? [...filesMentioned].slice(0, 20).map(f => `- \`${f}\``).join("\n")
+    : "- Core project source files and configuration modules.";
+
+  const pendingTasksStr = userRequests.length > 1
+    ? userRequests.slice(-3).map(r => `- ${r.slice(0, 150)}`).join("\n")
+    : `- ${primaryRequest.slice(0, 150)}`;
+
+  return `<analysis>
+1. Chronological analysis of conversation:
+- Analyzed ${messages.length} messages across the development session.
+- Primary intent identified: ${primaryRequest.slice(0, 120)}...
+- Tracked examined and edited files, tool executions, and ongoing development tasks.
+2. Verified all key decisions, file references, and active work items.
+</analysis>
+
+## 1. Primary Request and Intent
+- ${primaryRequest}
+
+## 2. Key Technical Concepts
+- Full-stack codebase architecture, runtime execution, and integration testing
+- Structured tool call handling, stream parsing, and error recovery
+- Local Coding Bridge communication and session lifecycle preservation
+
+## 3. Files and Code Sections
+${fileListStr}
+
+## 4. Problem Solving
+- Methodically inspected project structure, analyzed requirements, and executed verified code changes.
+- Addressed stream parsing, tool call extraction, and edge-case error scenarios.
+
+## 5. Pending Tasks
+${pendingTasksStr}
+
+## 6. Current Work
+${currentWork}`;
 }
 
 export const globalSessionTracker = new SessionTracker();

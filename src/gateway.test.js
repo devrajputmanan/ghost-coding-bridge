@@ -10,7 +10,9 @@ import {
   parseToolCallsFromText,
   forwardStreamChunks,
   deduplicateChunk,
-  findJsonObjects
+  findJsonObjects,
+  isCompactionRequest,
+  generateConversationSummary
 } from "./gateway.js";
 
 describe("Gateway: formatToolsForPrompt", () => {
@@ -232,7 +234,7 @@ describe("Gateway: SessionTracker", () => {
     assert.equal(tracker.isFirstPrompt(reqNewSession), true);
   });
 
-  test("tracks implicit sessions without session headers using first message hash", () => {
+  test("tracks implicit sessions without session headers and preserves session across clear and new prompts", () => {
     const tracker = new SessionTracker({ repeatFirstPrompt: false });
 
     // Session 1: Request 1
@@ -255,19 +257,13 @@ describe("Gateway: SessionTracker", () => {
     };
     assert.equal(tracker.isFirstPrompt(req2), false);
 
-    // Session 1: Request 3 (single-turn query with same first message)
-    const req3 = {
+    // Session 1: Request 3 (post-/clear single-turn query with new prompt text)
+    const reqClear = {
       headers: {},
-      body: { messages: [{ role: "user", content: "Fix bug 1" }] }
+      body: { messages: [{ role: "user", content: "Now check file 2 after clear" }] }
     };
-    assert.equal(tracker.isFirstPrompt(req3), false);
-
-    // Session 2: New session with new first message
-    const reqNew = {
-      headers: {},
-      body: { messages: [{ role: "user", content: "A completely different task" }] }
-    };
-    assert.equal(tracker.isFirstPrompt(reqNew), true);
+    // Must NOT re-send first big prompt after /clear within active session
+    assert.equal(tracker.isFirstPrompt(reqClear), false);
   });
 
   test("reset() clears session state so next prompt is marked as first prompt", () => {
@@ -282,6 +278,44 @@ describe("Gateway: SessionTracker", () => {
 
     tracker.reset();
     assert.equal(tracker.isFirstPrompt(req), true);
+  });
+});
+
+describe("Gateway: Compaction Shield", () => {
+  test("isCompactionRequest correctly identifies Claude Code compaction prompts", () => {
+    const claudeCompactPrompt =
+      "Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions. " +
+      "Before providing your final summary, wrap your analysis in <analysis> tags to organize your thoughts.\n\n" +
+      "In your analysis process:\n1. Chronologically analyze each message and section...\n\n" +
+      "Your summary should include the following sections:\n1. **Primary Request and Intent:**\n2. **Key Technical Concepts:**\n3. **Files and Code Sections:**\n4. **Problem Solving:**\n5. **Pending Tasks:**\n6. **Current Work:**";
+
+    assert.equal(isCompactionRequest(claudeCompactPrompt, claudeCompactPrompt), true);
+    assert.equal(isCompactionRequest("Can you summarize the file src/gateway.js?"), false);
+    assert.equal(isCompactionRequest("Please summarize our progress today"), false);
+  });
+
+  test("generateConversationSummary produces structured analysis and required sections", () => {
+    const messages = [
+      { role: "user", content: "Please update src/server.js and chrome_extension/content.js" },
+      { role: "assistant", content: "Inspecting files now" },
+      { role: "user", content: "Run npm test to verify" },
+      { role: "assistant", content: "All tests pass" },
+      {
+        role: "user",
+        content: "Your task is to create a detailed summary of the conversation so far. Wrap analysis in <analysis> tags."
+      }
+    ];
+
+    const summary = generateConversationSummary(messages);
+    assert.ok(summary.includes("<analysis>"));
+    assert.ok(summary.includes("## 1. Primary Request and Intent"));
+    assert.ok(summary.includes("## 2. Key Technical Concepts"));
+    assert.ok(summary.includes("## 3. Files and Code Sections"));
+    assert.ok(summary.includes("## 4. Problem Solving"));
+    assert.ok(summary.includes("## 5. Pending Tasks"));
+    assert.ok(summary.includes("## 6. Current Work"));
+    assert.ok(summary.includes("src/server.js"));
+    assert.ok(summary.includes("chrome_extension/content.js"));
   });
 });
 

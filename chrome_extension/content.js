@@ -342,46 +342,190 @@ Code Mode Active:
 
 
 
+    function isExcludedComposer(el) {
+        if (!el || !el.isConnected) return true;
+        if (el.closest("#lcb-panel")) return true;
+
+        // 1. Exclude any editor/element inside an assistant or user message turn
+        if (el.closest("article, [data-message-author-role], .model-turn, [data-test-id='conversation-turn'], [data-testid^='conversation-turn-']")) {
+            return true;
+        }
+
+        // 2. Exclude ChatGPT Canvas, document editors, code editors, and writing widgets
+        if (el.closest(
+            '[class*="canvas" i], [data-testid*="canvas" i], [aria-label*="canvas" i], ' +
+            '[class*="artifact" i], [data-testid*="artifact" i], ' +
+            '.monaco-editor, .cm-editor, code, pre, ' +
+            '[class*="document-editor" i], [class*="text-editor" i], [class*="writing" i], ' +
+            '.ProseMirror-menubar'
+        )) {
+            return true;
+        }
+
+        return false;
+    }
+
     function getComposer() {
-        const candidates = [
-            ...document.querySelectorAll(
-                '#prompt-textarea, #chat-input, textarea[placeholder*="DeepSeek" i], rich-textarea div[contenteditable="true"], .ql-editor[contenteditable="true"], div.ProseMirror, [contenteditable="true"], textarea'
-            )
-        ].filter(el => {
-            if (el.closest("#lcb-panel")) return false;
-            if (!el.getClientRects().length) return false;
-            if (el.matches(":disabled")) return false;
+        const isChatGPT = location.hostname.includes("chatgpt.com") || location.hostname.includes("openai.com");
+        const isClaude = location.hostname.includes("claude.ai");
+        const isGemini = location.hostname.includes("gemini");
+        const isDeepSeek = location.hostname.includes("deepseek");
+
+        function isCandidateValid(el) {
+            if (!el || !el.isConnected) return false;
+            if (isExcludedComposer(el)) return false;
+            if (el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return false;
+
+            const rects = el.getClientRects();
+            if (!rects.length) return false;
 
             const style = getComputedStyle(el);
-            return style.display !== "none" && style.visibility !== "hidden";
-        });
+            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+                return false;
+            }
+            return true;
+        }
 
-        const describe = el => ({
-            tag: el.tagName,
-            id: el.id,
-            role: el.getAttribute("role"),
-            ariaLabel: el.getAttribute("aria-label"),
-            testId: el.getAttribute("data-testid"),
-            contentEditable: el.isContentEditable,
-            className: String(el.className || "").slice(0, 100),
-            textLength: (el.innerText || el.value || "").length
-        });
+        // 1. ChatGPT: The chat composer is #prompt-textarea
+        if (isChatGPT) {
+            const promptTextarea = document.querySelector("#prompt-textarea");
+            if (promptTextarea && isCandidateValid(promptTextarea)) {
+                return promptTextarea;
+            }
+            // Fallback for ChatGPT: form textarea or contenteditable, strictly excluding canvas / articles
+            const formElements = [...document.querySelectorAll('form #prompt-textarea, form textarea, form [contenteditable="true"]')];
+            const valid = formElements.find(isCandidateValid);
+            if (valid) return valid;
+            return null;
+        }
 
-        lcbLog("Composer candidates", candidates.map(describe));
+        // 2. Claude.ai: ProseMirror or contenteditable inside fieldset or form
+        if (isClaude) {
+            const claudeCandidates = [
+                ...document.querySelectorAll(
+                    'fieldset div.ProseMirror[contenteditable="true"], form div.ProseMirror[contenteditable="true"], div[class*="chat-input"] div.ProseMirror, div.ProseMirror[contenteditable="true"], div[contenteditable="true"][role="textbox"]'
+                )
+            ];
+            const valid = claudeCandidates.find(isCandidateValid);
+            if (valid) return valid;
+            return null;
+        }
 
-        // Prefer ChatGPT, Gemini, Claude.ai, or DeepSeek main composer
-        const chosen =
-            candidates.find(el => el.id === "prompt-textarea") ||
-            candidates.find(el => el.id === "chat-input") ||
-            candidates.find(el => el.matches?.('textarea[placeholder*="DeepSeek" i]')) ||
-            candidates.find(el => el.matches?.("rich-textarea div, .ql-editor")) ||
-            candidates.find(el => el.matches?.("div.ProseMirror")) ||
-            candidates.find(el => el.isContentEditable) ||
-            candidates.find(el => el.tagName === "TEXTAREA") ||
-            null;
+        // 3. Gemini: rich-textarea contenteditable
+        if (isGemini) {
+            const geminiCandidates = [
+                ...document.querySelectorAll('rich-textarea div[contenteditable="true"], div[contenteditable="true"][role="textbox"], textarea.input-area')
+            ];
+            const valid = geminiCandidates.find(isCandidateValid);
+            if (valid) return valid;
+            return null;
+        }
 
-        lcbLog("Composer selected", chosen ? describe(chosen) : null);
-        return chosen;
+        // 4. DeepSeek: #chat-input or textarea
+        if (isDeepSeek) {
+            const dsCandidates = [
+                ...document.querySelectorAll('#chat-input, textarea[placeholder*="DeepSeek" i], textarea[class*="chat-input"], textarea')
+            ];
+            const valid = dsCandidates.find(isCandidateValid);
+            if (valid) return valid;
+            return null;
+        }
+
+        // Generic fallback for any other AI interface:
+        const genericCandidates = [
+            ...document.querySelectorAll(
+                '#prompt-textarea, #chat-input, rich-textarea div[contenteditable="true"], form [contenteditable="true"], form textarea, textarea'
+            )
+        ];
+        return genericCandidates.find(isCandidateValid) || null;
+    }
+
+    async function checkAndHandleContextWindowFull() {
+        try {
+            const bannerKeywords = [
+                "context window full",
+                "start a new chat with an automatic summary",
+                "you've reached your message limit",
+                "to continue, start a new chat"
+            ];
+
+            const potentialElements = [
+                ...document.querySelectorAll('[role="alert"], [class*="banner"], [class*="notice"], section, div')
+            ];
+
+            let bannerElement = null;
+            for (const el of potentialElements) {
+                if (el.tagName === "BODY" || el.tagName === "HTML" || el.tagName === "MAIN") continue;
+                if (!el.isConnected) continue;
+                const txt = (el.innerText || "").toLowerCase();
+                if (txt && bannerKeywords.some(keyword => txt.includes(keyword))) {
+                    bannerElement = el;
+                    break;
+                }
+            }
+
+            if (!bannerElement) return false;
+
+            lcbLog("Detected 'Context window full' banner on page", {
+                preview: bannerElement.innerText?.slice(0, 120)
+            });
+
+            // Locate the "New chat" button in banner first
+            let newChatButton = null;
+            const buttonsInBanner = [...bannerElement.querySelectorAll("button, a, div[role='button']")];
+            for (const btn of buttonsInBanner) {
+                const text = (btn.innerText || btn.textContent || "").trim().toLowerCase();
+                if (text.includes("new chat") || text.includes("start a new chat")) {
+                    newChatButton = btn;
+                    break;
+                }
+            }
+
+            // Fallback: search anywhere on page for "New chat" button
+            if (!newChatButton) {
+                const allButtons = [...document.querySelectorAll('button, a[href="/"]')];
+                for (const btn of allButtons) {
+                    const text = (btn.innerText || btn.textContent || btn.getAttribute("aria-label") || "").trim().toLowerCase();
+                    if (text === "new chat" || text.includes("new chat") || text.includes("create new chat")) {
+                        newChatButton = btn;
+                        break;
+                    }
+                }
+            }
+
+            if (!newChatButton) {
+                lcbWarn("Context window is full, but 'New chat' button could not be located");
+                return false;
+            }
+
+            lcbLog("Auto-clicking 'New chat' button to continue conversation seamlessly...");
+            newChatButton.click();
+
+            // Wait for new chat composer (#prompt-textarea) to mount and become available
+            const deadline = Date.now() + 10000;
+            while (Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 400));
+                const composer = getComposer();
+                if (composer) {
+                    lcbLog("Successfully started new chat after context window reached");
+                    if (wsBridge?.readyState === WebSocket.OPEN) {
+                        wsBridge.send(JSON.stringify({
+                            type: "TAB_CONTEXT_RESET",
+                            provider: getProviderName(),
+                            reason: "context_window_full"
+                        }));
+                    }
+                    await new Promise(r => setTimeout(r, 500));
+                    return true;
+                }
+            }
+
+            lcbWarn("Timed out waiting for fresh composer after clicking 'New chat'");
+            return false;
+        } catch (e) {
+            lcbWarn("Error in checkAndHandleContextWindowFull:", e);
+            return false;
+        }
     }
 
     function isExcludedButton(btn) {
@@ -644,11 +788,23 @@ Code Mode Active:
             await new Promise(r => setTimeout(r, 250));
         }
 
-        // 2. Locate the visible composer
+        // 2. Locate the visible composer (and handle Context window full if present)
         let composer = getComposer();
         if (!composer) {
-            const compDeadline = Date.now() + 4000;
+            const recovered = await checkAndHandleContextWindowFull();
+            if (recovered) {
+                composer = getComposer();
+            }
+        }
+
+        if (!composer) {
+            const compDeadline = Date.now() + 5000;
             while (Date.now() < compDeadline) {
+                const recovered = await checkAndHandleContextWindowFull();
+                if (recovered) {
+                    composer = getComposer();
+                    if (composer) break;
+                }
                 composer = getComposer();
                 if (composer) break;
                 await new Promise(r => setTimeout(r, 250));
