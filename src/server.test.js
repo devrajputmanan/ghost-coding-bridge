@@ -59,7 +59,7 @@ before(async () => {
 
   // Spawn the real server on the test port with the isolated data directory.
   serverProcess = spawn("node", [join(ROOT, "src/server.js")], {
-    env: { ...process.env, PORT: String(PORT), DATA_DIR: testDataDir },
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: testDataDir, REPEAT_FIRST_PROMPT_FEATURE: "false" },
     stdio: ["ignore", "pipe", "pipe"],
     cwd: ROOT
   });
@@ -1107,6 +1107,138 @@ describe("AI Provider Gateway (/v1)", () => {
 
     wsGpt.close();
     wsDeepSeek.close();
+  });
+
+  test("POST /v1/session/reset clears session state", async () => {
+    const res = await fetch(`${BASE}/v1/session/reset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" }
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.message, "Session reset");
+  });
+
+  test("POST /v1/messages omits full tools schemas on follow-up turns in same session", async () => {
+    const WebSocket = (await import("ws")).default;
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/bridge`);
+    await new Promise(r => ws.on("open", r));
+
+    const sessionId = "test-session-isolation-uuid";
+    const prompts = [];
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === "GENERATE_PROMPT") {
+        prompts.push(msg.prompt);
+        ws.send(JSON.stringify({ type: "STREAM_CHUNK", id: msg.id, text: "Ok" }));
+        ws.send(JSON.stringify({ type: "STREAM_DONE", id: msg.id }));
+      }
+    });
+
+    // 1. First turn of session
+    const res1 = await fetch(`${BASE}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-claude-code-session-id": sessionId
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        stream: false,
+        tools: [{ name: "Bash", description: "Run bash" }],
+        messages: [{ role: "user", content: "Initial prompt in session" }]
+      })
+    });
+    assert.equal(res1.status, 200);
+
+    // 2. Second turn (single-turn subagent query in same session)
+    const res2 = await fetch(`${BASE}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-claude-code-session-id": sessionId
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        stream: false,
+        tools: [{ name: "Bash", description: "Run bash" }],
+        messages: [{ role: "user", content: "Subagent query in same session" }]
+      })
+    });
+    assert.equal(res2.status, 200);
+
+    assert.equal(prompts.length, 2);
+    // First prompt must have full tools schema
+    assert.ok(prompts[0].includes("# Local Coding Bridge — CLI Assistant Instructions"));
+    assert.ok(prompts[0].includes("## Available Local Tools:"));
+
+    // Second prompt in same session must NEVER repeat the full schema
+    assert.ok(!prompts[1].includes("# Local Coding Bridge — CLI Assistant Instructions"));
+    assert.ok(!prompts[1].includes("## Available Local Tools:"));
+    assert.ok(prompts[1].includes("Subagent query in same session"));
+    assert.ok(prompts[1].includes("[Local Coding Bridge Reminder:"));
+
+    ws.close();
+  });
+
+  test("REPEAT_FIRST_PROMPT_FEATURE=true preserves legacy behavior of repeating full schema", async () => {
+    const legacyPort = 4319;
+    const legacyBase = `http://127.0.0.1:${legacyPort}`;
+    const legacyDataDir = mkdtempSync(join(tmpdir(), "lcb-legacy-test-data-"));
+
+    const legacyProc = spawn("node", [join(ROOT, "src/server.js")], {
+      env: { ...process.env, PORT: String(legacyPort), DATA_DIR: legacyDataDir, REPEAT_FIRST_PROMPT_FEATURE: "true" },
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd: ROOT
+    });
+
+    try {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("Legacy server spawn timed out")), 5000);
+        legacyProc.stdout.on("data", chunk => {
+          if (chunk.toString().includes("Local Coding Bridge running at")) {
+            clearTimeout(timeout);
+            resolve();
+          }
+        });
+        legacyProc.on("error", reject);
+      });
+
+      const WebSocket = (await import("ws")).default;
+      const ws = new WebSocket(`ws://127.0.0.1:${legacyPort}/ws/bridge`);
+      await new Promise(r => ws.on("open", r));
+
+      const legacyPrompts = [];
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === "GENERATE_PROMPT") {
+          legacyPrompts.push(msg.prompt);
+          ws.send(JSON.stringify({ type: "STREAM_CHUNK", id: msg.id, text: "Ok" }));
+          ws.send(JSON.stringify({ type: "STREAM_DONE", id: msg.id }));
+        }
+      });
+
+      const res = await fetch(`${legacyBase}/v1/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-6",
+          stream: false,
+          tools: [{ name: "Bash", description: "Run bash" }],
+          messages: [{ role: "user", content: "Repeat prompt check" }]
+        })
+      });
+      assert.equal(res.status, 200);
+      assert.equal(legacyPrompts.length, 1);
+      assert.ok(legacyPrompts[0].includes("# Local Coding Bridge — CLI Assistant Instructions"));
+      assert.ok(legacyPrompts[0].includes("## Available Local Tools:"));
+
+      ws.close();
+    } finally {
+      legacyProc.kill("SIGTERM");
+      rmSync(legacyDataDir, { recursive: true, force: true });
+    }
   });
 });
 

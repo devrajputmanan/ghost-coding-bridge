@@ -5,6 +5,7 @@ import {
   cleanMessageText,
   extractMessageText,
   formatMessagesForPrompt,
+  SessionTracker,
   parseToolCallJson,
   parseToolCallsFromText,
   forwardStreamChunks,
@@ -137,6 +138,150 @@ describe("Gateway: formatMessagesForPrompt lean turns", () => {
     // Must NOT contain full 15KB schema headers
     assert.ok(!prompt.includes("# Local Coding Bridge — CLI Assistant Instructions"));
     assert.ok(!prompt.includes("## Available Local Tools:"));
+  });
+
+  test("follow-up single-turn query in active session does not re-attach full schemas", () => {
+    const body = {
+      tools: [{ name: "Bash", description: "Run bash" }],
+      messages: [{ role: "user", content: "List tests" }]
+    };
+    // In an ongoing session, isFirstPrompt is false
+    const prompt = formatMessagesForPrompt(body, { isFirstPrompt: false, repeatFirstPrompt: false });
+    assert.ok(prompt.includes("List tests"));
+    assert.ok(prompt.includes("[Local Coding Bridge Reminder:"));
+    assert.ok(!prompt.includes("# Local Coding Bridge — CLI Assistant Instructions"));
+    assert.ok(!prompt.includes("## Available Local Tools:"));
+  });
+
+  test("fallback assistant prefill in ongoing session formats only latest turn", () => {
+    const body = {
+      tools: [{ name: "Bash", description: "Run bash" }],
+      messages: [
+        { role: "user", content: "Initial prompt from turn 1" },
+        { role: "assistant", content: "Previous answer" },
+        { role: "user", content: "Next prompt" },
+        { role: "assistant", content: '{"name":' }
+      ]
+    };
+    const prompt = formatMessagesForPrompt(body, { isFirstPrompt: false, repeatFirstPrompt: false });
+    // Must NOT dump turn 1 initial prompt or full tool schemas
+    assert.ok(!prompt.includes("Initial prompt from turn 1"));
+    assert.ok(!prompt.includes("# Local Coding Bridge — CLI Assistant Instructions"));
+    assert.ok(prompt.includes("Next prompt"));
+    assert.ok(prompt.includes('Assistant: {"name":'));
+  });
+
+  test("legacy mode (repeatFirstPrompt=true) repeats full schemas on single turns and fallback", () => {
+    const bodySingle = {
+      tools: [{ name: "Bash", description: "Run bash" }],
+      messages: [{ role: "user", content: "Check status" }]
+    };
+    const promptSingle = formatMessagesForPrompt(bodySingle, { repeatFirstPrompt: true });
+    assert.ok(promptSingle.includes("# Local Coding Bridge — CLI Assistant Instructions"));
+
+    const bodyFallback = {
+      tools: [{ name: "Bash", description: "Run bash" }],
+      messages: [
+        { role: "user", content: "Turn 1" },
+        { role: "assistant", content: "Turn 2" }
+      ]
+    };
+    const promptFallback = formatMessagesForPrompt(bodyFallback, { repeatFirstPrompt: true });
+    assert.ok(promptFallback.includes("User: Turn 1"));
+    assert.ok(promptFallback.includes("Assistant: Turn 2"));
+    assert.ok(promptFallback.includes("# Local Coding Bridge — CLI Assistant Instructions"));
+  });
+});
+
+describe("Gateway: SessionTracker", () => {
+  test("tracks session by x-claude-code-session-id header", () => {
+    const tracker = new SessionTracker({ repeatFirstPrompt: false });
+
+    // Turn 1 of session-A
+    const req1 = {
+      headers: { "x-claude-code-session-id": "sess-alpha" },
+      body: { messages: [{ role: "user", content: "Start task" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(req1), true);
+
+    // Turn 2 of session-A (multi-turn)
+    const req2 = {
+      headers: { "x-claude-code-session-id": "sess-alpha" },
+      body: {
+        messages: [
+          { role: "user", content: "Start task" },
+          { role: "assistant", content: "Done" },
+          { role: "user", content: "Next step" }
+        ]
+      }
+    };
+    assert.equal(tracker.isFirstPrompt(req2), false);
+
+    // Turn 3 of session-A (subagent single turn with same session ID)
+    const req3 = {
+      headers: { "x-claude-code-session-id": "sess-alpha" },
+      body: { messages: [{ role: "user", content: "Subtask search" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(req3), false);
+
+    // Turn 1 of session-B (new Claude Code session with different session ID)
+    const reqNewSession = {
+      headers: { "x-claude-code-session-id": "sess-beta" },
+      body: { messages: [{ role: "user", content: "Brand new task" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(reqNewSession), true);
+  });
+
+  test("tracks implicit sessions without session headers using first message hash", () => {
+    const tracker = new SessionTracker({ repeatFirstPrompt: false });
+
+    // Session 1: Request 1
+    const req1 = {
+      headers: {},
+      body: { messages: [{ role: "user", content: "Fix bug 1" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(req1), true);
+
+    // Session 1: Request 2 (multi-turn follow-up)
+    const req2 = {
+      headers: {},
+      body: {
+        messages: [
+          { role: "user", content: "Fix bug 1" },
+          { role: "assistant", content: "Fixing" },
+          { role: "user", content: "Run test" }
+        ]
+      }
+    };
+    assert.equal(tracker.isFirstPrompt(req2), false);
+
+    // Session 1: Request 3 (single-turn query with same first message)
+    const req3 = {
+      headers: {},
+      body: { messages: [{ role: "user", content: "Fix bug 1" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(req3), false);
+
+    // Session 2: New session with new first message
+    const reqNew = {
+      headers: {},
+      body: { messages: [{ role: "user", content: "A completely different task" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(reqNew), true);
+  });
+
+  test("reset() clears session state so next prompt is marked as first prompt", () => {
+    const tracker = new SessionTracker({ repeatFirstPrompt: false });
+
+    const req = {
+      headers: { "x-claude-code-session-id": "sess-gamma" },
+      body: { messages: [{ role: "user", content: "Task" }] }
+    };
+    assert.equal(tracker.isFirstPrompt(req), true);
+    assert.equal(tracker.isFirstPrompt(req), false);
+
+    tracker.reset();
+    assert.equal(tracker.isFirstPrompt(req), true);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   cleanMessageText,
   extractMessageText,
   formatMessagesForPrompt,
+  globalSessionTracker,
   parseToolCallsFromText,
   forwardStreamChunks,
   deduplicateChunk
@@ -875,6 +876,9 @@ wss.on("connection", (ws, req) => {
         ws.lastActiveAt = Date.now();
         if (data.provider) ws.provider = data.provider;
         console.log(`[LCB Gateway] Active browser tab switched to: ${ws.provider}`);
+      } else if (data.type === "RESET_SESSION") {
+        globalSessionTracker.reset();
+        console.log("[LCB Gateway] Session reset requested by browser tab");
       } else {
         console.log("[LCB Gateway] Received from browser:", data.type, data.id);
       }
@@ -1114,16 +1118,25 @@ app.get(["/v1/models", "/models"], (_req, res) => {
   });
 });
 
+app.post(["/api/session/reset", "/v1/session/reset"], (req, res) => {
+  globalSessionTracker.reset();
+  console.log("[LCB Gateway] Session reset requested via HTTP endpoint");
+  res.json({ ok: true, message: "Session reset" });
+});
+
 app.post(["/v1/messages", "/messages"], (req, res) => {
   const isStreaming = req.body?.stream === true;
   const model = req.body?.model || "claude-sonnet-4-6";
   const messages = req.body?.messages || [];
   const tools = req.body?.tools || [];
-  const prompt = formatMessagesForPrompt(req.body || {});
+
+  const repeatFirstPrompt = process.env.REPEAT_FIRST_PROMPT_FEATURE === "true";
+  const isFirstPrompt = globalSessionTracker.isFirstPrompt(req);
+  const prompt = formatMessagesForPrompt(req.body || {}, { isFirstPrompt, repeatFirstPrompt });
 
   const lastTurn = messages[messages.length - 1];
   const lastTurnText = extractMessageText(lastTurn?.content || "");
-  console.log(`[LCB Gateway] POST /v1/messages: turns=${messages.length}, toolsCount=${tools.length}, stream=${isStreaming}, model=${model}`);
+  console.log(`[LCB Gateway] POST /v1/messages: turns=${messages.length}, toolsCount=${tools.length}, stream=${isStreaming}, model=${model}, isFirstPrompt=${isFirstPrompt}, repeatFeature=${repeatFirstPrompt}`);
   console.log(`[LCB Gateway] Last turn role=${lastTurn?.role}, text preview: ${lastTurnText.slice(0, 150).replace(/\n/g, " ")}`);
   if (messages.length > 25) {
     console.log(`[LCB Gateway] ℹ️ Conversation has reached ${messages.length} turns. If browser response slows down, click '+ New chat' in ChatGPT to reset thread context.`);

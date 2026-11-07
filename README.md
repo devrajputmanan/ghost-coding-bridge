@@ -101,6 +101,20 @@ omniroute launch --model anthropic-compatible-lcb/claude-sonnet-4-6 --dangerousl
 
 ---
 
+## ⚙️ Configuration & Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `4317` | Port for the Anthropic API gateway and WebSocket server. |
+| `REPEAT_FIRST_PROMPT_FEATURE` | `false` | **Session Context Shield:** When `false` (default with `npm start`), the initial prompt message with full tool schemas is pasted **only once originally** at the start of each Claude Code session. Subsequent turns, subagent calls, and compactions in that session never repeat the initial schema or conversation history, preventing ChatGPT "message was too long" errors. Set to `true` (`REPEAT_FIRST_PROMPT_FEATURE=true npm start`) to preserve legacy behavior. |
+
+### Session Lifecycle & Reset
+- **Starting a New Session:** When you start a fresh Claude Code CLI session (`claude` in terminal), Ghost Coding Bridge automatically detects the new session ID and pastes the original first prompt with tool schemas.
+- **In-Browser Reset:** Clicking **"New Chat / Reset"** in the browser extension overlay panel resets the active session state on both the browser and daemon.
+- **API Reset:** Send `POST /v1/session/reset` or `POST /api/session/reset` to programmatically clear session state.
+
+---
+
 ## 💡 Best Practices
 
 - **Thread Rotation:** For extended agent sessions (25+ turns), browser DOM memory can grow. Click **"New Chat / Reset"** in the extension popup or start a new chat in the web UI to clear DOM bloat without interrupting your terminal session.
@@ -111,7 +125,7 @@ omniroute launch --model anthropic-compatible-lcb/claude-sonnet-4-6 --dangerousl
 
 ## 🧪 Testing
 
-Run the automated test suite (87 unit and integration tests):
+Run the automated test suite (96 unit and integration tests):
 ```bash
 npm test
 ```

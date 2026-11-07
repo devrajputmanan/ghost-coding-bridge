@@ -163,29 +163,86 @@ export function extractMessageText(content) {
   return cleanMessageText(String(content || ""));
 }
 
+export const LEAN_REMINDER =
+  "[Local Coding Bridge Reminder: You have local tools. To run commands or inspect/modify files, ALWAYS emit: <tool_call>{\"name\": \"ToolName\", \"input\": {...}}</tool_call>. Available tools: Bash(command), Read(file_path), Edit(file_path, old_string, new_string), Write(file_path, content), Glob(pattern), Grep(pattern). Example: <tool_call>{\"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}</tool_call>. CRITICAL: You DO NOT have cloud Python or data analysis. NEVER use python_user_visible.exec. Emit <tool_call> directly.]";
+
+export const TOOL_RESULT_NEXT_STEP =
+  "(Next step: If you need to run another command or inspect further, invoke the tool with <tool_call>{\"name\": \"...\", \"input\": {...}}</tool_call>. Do NOT use internal Python or data analysis. Emit <tool_call> directly. Otherwise, provide your final response to the user.)";
+
 /**
  * Formats incoming Anthropic request body into a prompt for ChatGPT.
  *
  * @param {object} body Request body (messages, system, tools)
+ * @param {object} [options] Prompt formatting options
+ * @param {boolean} [options.isFirstPrompt] Whether this turn is the first prompt of the session
+ * @param {boolean} [options.repeatFirstPrompt] If true, repeat full tool schemas on initial turns/fallback
  * @returns {string} Formatted prompt string
  */
-export function formatMessagesForPrompt(body) {
-  const { messages = [], system, tools = [] } = body;
+export function formatMessagesForPrompt(body, options = {}) {
+  const { messages = [], system, tools = [] } = body || {};
+  const repeatFirstPrompt =
+    options.repeatFirstPrompt ?? (process.env.REPEAT_FIRST_PROMPT_FEATURE === "true");
+  const isFirstPrompt =
+    options.isFirstPrompt ?? (messages.length <= 1);
 
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const toolsPrompt = hasTools ? formatToolsForPrompt(tools) : "";
 
-  // Initial turn: provide full schemas
-  if (messages.length <= 1) {
-    const text = messages.length === 1 ? extractMessageText(messages[0].content) : "";
+  // 1. Legacy mode (REPEAT_FIRST_PROMPT_FEATURE=true):
+  if (repeatFirstPrompt) {
+    if (messages.length <= 1) {
+      const text = messages.length === 1 ? extractMessageText(messages[0].content) : "";
+      if (toolsPrompt) {
+        return `${text}\n\n${toolsPrompt}`.trim();
+      }
+      return text.trim();
+    }
+
+    const latestMessage = messages[messages.length - 1];
+    if (latestMessage && latestMessage.role === "user") {
+      const text = extractMessageText(latestMessage.content);
+      if (text.trim()) {
+        if (hasTools) {
+          const isToolResult = text.startsWith("[Tool Result]") || text.startsWith("[Tool Error]");
+          if (isToolResult) {
+            return `${text.trim()}\n\n${TOOL_RESULT_NEXT_STEP}`.trim();
+          } else {
+            return `${text.trim()}\n\n${LEAN_REMINDER}`.trim();
+          }
+        }
+        return text.trim();
+      }
+    }
+
+    // Fallback: format turns
+    let prompt = "";
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const role = m.role === "assistant" ? "Assistant" : "User";
+      const text = extractMessageText(m.content);
+      if (text) {
+        prompt += `${role}: ${text}\n\n`;
+      }
+    }
+    if (hasTools) {
+      prompt += `\n\n${toolsPrompt}`;
+    }
+
+    return prompt.trim();
+  }
+
+  // 2. Default mode (REPEAT_FIRST_PROMPT_FEATURE is false / unset):
+  // Only the original first prompt of a session includes full tool schemas
+  if (isFirstPrompt) {
+    const text = messages.length > 0 ? extractMessageText(messages[messages.length - 1].content) : "";
     if (toolsPrompt) {
       return `${text}\n\n${toolsPrompt}`.trim();
     }
     return text.trim();
   }
 
-  // Follow-up turns:
-  // In ChatGPT / Claude, the active chat retains past turns.
+  // Follow-up turns in an ongoing session:
+  // Never repeat full tool schemas or dump earlier session messages
   const latestMessage = messages[messages.length - 1];
   if (latestMessage && latestMessage.role === "user") {
     const text = extractMessageText(latestMessage.content);
@@ -193,32 +250,165 @@ export function formatMessagesForPrompt(body) {
       if (hasTools) {
         const isToolResult = text.startsWith("[Tool Result]") || text.startsWith("[Tool Error]");
         if (isToolResult) {
-          return `${text.trim()}\n\n(Next step: If you need to run another command or inspect further, invoke the tool with <tool_call>{"name": "...", "input": {...}}</tool_call>. Do NOT use internal Python or data analysis. Emit <tool_call> directly. Otherwise, provide your final response to the user.)`.trim();
+          return `${text.trim()}\n\n${TOOL_RESULT_NEXT_STEP}`.trim();
         } else {
-          // New user prompt in an ongoing session:
-          return `${text.trim()}\n\n[Local Coding Bridge Reminder: You have local tools. To run commands or inspect/modify files, ALWAYS emit: <tool_call>{"name": "ToolName", "input": {...}}</tool_call>. Available tools: Bash(command), Read(file_path), Edit(file_path, old_string, new_string), Write(file_path, content), Glob(pattern), Grep(pattern). Example: <tool_call>{"name": "Bash", "input": {"command": "ls"}}</tool_call>. CRITICAL: You DO NOT have cloud Python or data analysis. NEVER use python_user_visible.exec. Emit <tool_call> directly.]`.trim();
+          return `${text.trim()}\n\n${LEAN_REMINDER}`.trim();
         }
       }
       return text.trim();
     }
   }
 
-  // Fallback: format turns
-  let prompt = "";
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i];
-    const role = m.role === "assistant" ? "Assistant" : "User";
-    const text = extractMessageText(m.content);
-    if (text) {
-      prompt += `${role}: ${text}\n\n`;
+  // Single-turn follow-up (e.g. subagent or prompt compaction in same session)
+  if (messages.length <= 1) {
+    const text = messages.length === 1 ? extractMessageText(messages[0].content) : "";
+    if (hasTools && text.trim()) {
+      return `${text.trim()}\n\n${LEAN_REMINDER}`.trim();
     }
-  }
-  if (hasTools) {
-    prompt += `\n\n${toolsPrompt}`;
+    return text.trim();
   }
 
-  return prompt.trim();
+  // Fallback (e.g. assistant prefill):
+  // Format only the latest turn; do NOT re-paste the first prompt message or dump history
+  const lastTurn = messages[messages.length - 1];
+  const lastText = extractMessageText(lastTurn?.content || "");
+  if (lastTurn?.role === "assistant") {
+    const prevTurn = messages.length > 1 ? messages[messages.length - 2] : null;
+    const prevText = prevTurn ? extractMessageText(prevTurn.content) : "";
+    if (prevTurn && prevTurn.role === "user" && prevText) {
+      const reminder = hasTools ? `\n\n${LEAN_REMINDER}` : "";
+      return `${prevText}${reminder}\n\nAssistant: ${lastText}`.trim();
+    }
+    return lastText ? `Assistant: ${lastText}`.trim() : "";
+  }
+
+  return lastText.trim();
 }
+
+/**
+ * Tracks session lifecycles to ensure initial prompts are sent only once originally
+ * per Claude Code session and never repeated on follow-up turns unless a new session starts.
+ */
+export class SessionTracker {
+  constructor(options = {}) {
+    this.idleTimeoutMs = options.idleTimeoutMs ?? (10 * 60 * 1000); // 10 minutes default
+    this.repeatFirstPrompt = options.repeatFirstPrompt;
+    this.sessions = new Map();
+    this.activeSessionId = null;
+  }
+
+  reset(sessionId = null) {
+    if (sessionId) {
+      this.sessions.delete(sessionId);
+      if (this.activeSessionId === sessionId) {
+        this.activeSessionId = null;
+      }
+    } else {
+      this.sessions.clear();
+      this.activeSessionId = null;
+    }
+  }
+
+  isFirstPrompt(req) {
+    const repeatFirstPrompt = this.repeatFirstPrompt ?? (process.env.REPEAT_FIRST_PROMPT_FEATURE === "true");
+    const messages = req.body?.messages || [];
+    if (repeatFirstPrompt) {
+      // Legacy behavior: depends only on messages.length <= 1
+      return messages.length <= 1;
+    }
+
+    // Follow-up multi-turn requests (turns > 1) are never the first prompt of a session
+    if (messages.length > 1) {
+      const explicitId =
+        req.headers?.["x-claude-code-session-id"] ||
+        req.headers?.["x-session-id"] ||
+        req.headers?.["session-id"] ||
+        req.headers?.["x-conversation-id"] ||
+        req.body?.metadata?.session_id;
+
+      const firstMsgText = messages.length > 0 ? extractMessageText(messages[0].content) : "";
+      const firstMsgHash = firstMsgText
+        ? crypto.createHash("sha256").update(firstMsgText).digest("hex")
+        : "";
+      const now = Date.now();
+
+      const sid = explicitId || this.activeSessionId || crypto.randomUUID();
+      let session = this.sessions.get(sid);
+      if (!session) {
+        session = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
+        this.sessions.set(sid, session);
+      } else {
+        session.firstPromptSent = true;
+        session.lastActiveAt = now;
+      }
+      this.activeSessionId = sid;
+      return false;
+    }
+
+    // Single-turn requests (messages.length <= 1)
+    const firstMsgText = messages.length > 0 ? extractMessageText(messages[0].content) : "";
+    const firstMsgHash = firstMsgText
+      ? crypto.createHash("sha256").update(firstMsgText).digest("hex")
+      : "";
+
+    const explicitId =
+      req.headers?.["x-claude-code-session-id"] ||
+      req.headers?.["x-session-id"] ||
+      req.headers?.["session-id"] ||
+      req.headers?.["x-conversation-id"] ||
+      req.body?.metadata?.session_id;
+
+    const now = Date.now();
+
+    if (explicitId) {
+      let session = this.sessions.get(explicitId);
+      if (!session) {
+        session = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
+        this.sessions.set(explicitId, session);
+        this.activeSessionId = explicitId;
+        return true;
+      }
+      session.lastActiveAt = now;
+      if (!session.firstPromptSent) {
+        session.firstPromptSent = true;
+        return true;
+      }
+      return false;
+    }
+
+    // Implicit session detection:
+    if (this.activeSessionId) {
+      const activeSession = this.sessions.get(this.activeSessionId);
+      const isExpired = activeSession && (now - activeSession.lastActiveAt > this.idleTimeoutMs);
+
+      // Start new session if hash changed or previous session timed out
+      if (!activeSession || isExpired || (firstMsgHash && activeSession.firstMessageHash && firstMsgHash !== activeSession.firstMessageHash)) {
+        const newSessionId = crypto.randomUUID();
+        const newSession = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
+        this.sessions.set(newSessionId, newSession);
+        this.activeSessionId = newSessionId;
+        return true;
+      }
+
+      // Existing active session
+      activeSession.lastActiveAt = now;
+      if (!activeSession.firstPromptSent) {
+        activeSession.firstPromptSent = true;
+        return true;
+      }
+      return false;
+    }
+
+    // First request received
+    const newSessionId = crypto.randomUUID();
+    const newSession = { firstPromptSent: true, firstMessageHash: firstMsgHash, lastActiveAt: now };
+    this.sessions.set(newSessionId, newSession);
+    this.activeSessionId = newSessionId;
+    return true;
+  }
+}
+
+export const globalSessionTracker = new SessionTracker();
 
 /**
  * Extracts balanced JSON objects from a string, handling strings and escapes.

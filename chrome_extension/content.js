@@ -1371,6 +1371,11 @@ Code Mode Active:
     }
 
     function resetChatSession(panel) {
+        if (wsBridge && wsBridge.readyState === WebSocket.OPEN) {
+            try {
+                wsBridge.send(JSON.stringify({ type: "RESET_SESSION" }));
+            } catch {}
+        }
         setActiveJobId(null);
         status(panel, "Starting fresh chat...");
         const newChatAnchor = document.querySelector('a[href="/"], a[data-testid="create-new-chat-button"], div[class*="new-chat"], button[aria-label*="New" i]');
