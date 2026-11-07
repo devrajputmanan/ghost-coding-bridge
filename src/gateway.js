@@ -527,6 +527,7 @@ export function parseToolCallJson(str) {
     .replace(/<\/?(?:tool_call|escape)>/gi, "")
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
+    .replace(/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})+/gi, "")
     .trim();
 
   let obj = null;
@@ -597,10 +598,24 @@ export function parseToolCallJson(str) {
 
   if (!obj || typeof obj !== "object") return null;
 
-  const name = obj.name || obj.tool || obj.function?.name || obj.tool_name;
+  let name = obj.name || obj.tool || obj.function?.name || obj.tool_name;
+  if (!name) {
+    const nameKey = Object.keys(obj).find(k => /(?:^|_)name$/i.test(k) || /tool$/i.test(k));
+    if (nameKey && typeof obj[nameKey] === "string") {
+      name = obj[nameKey];
+    }
+  }
   if (!name || typeof name !== "string") return null;
 
-  let input = obj.input ?? obj.arguments ?? obj.args ?? obj.parameters ?? obj.function?.arguments ?? {};
+  let input = obj.input ?? obj.arguments ?? obj.args ?? obj.parameters ?? obj.function?.arguments;
+  if (input === undefined) {
+    const inputKey = Object.keys(obj).find(k => /(?:^|_)input$/i.test(k) || /args$/i.test(k) || /parameters$/i.test(k));
+    if (inputKey && obj[inputKey] !== undefined) {
+      input = obj[inputKey];
+    } else {
+      input = {};
+    }
+  }
   if (typeof input === "string") {
     try {
       input = JSON.parse(input);
@@ -635,7 +650,10 @@ export function parseToolCallsFromText(rawText) {
   function cleanRemainingText(raw) {
     const firstTag = raw.search(/<tool_call|<escape|BEGIN_LOCAL_TOOL_REQUEST|```(?:tool_call|tool)/i);
     const textPart = firstTag >= 0 ? raw.slice(0, firstTag) : raw;
-    return textPart.replace(/<\/?(?:tool_call|escape)>/gi, "").trim();
+    return textPart
+      .replace(/<\/?(?:tool_call|escape)>/gi, "")
+      .replace(/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})+/gi, "")
+      .trim();
   }
 
   const toolCalls = [];
@@ -791,6 +809,19 @@ export function deduplicateChunk(bufferedText, incomingChunk) {
   // 2. Full cumulative snapshot (chunk starts with buffer)
   if (incomingChunk.length > bufferedText.length && incomingChunk.startsWith(bufferedText)) {
     return incomingChunk.slice(bufferedText.length);
+  }
+
+  // 2.5 Long common prefix snapshot recovery (>= 75% overlap):
+  // When an updated snapshot diverges slightly (e.g. whitespace or minor token formatting),
+  // extract only the new delta beyond the shared common prefix instead of duplicating the entire string.
+  if (incomingChunk.length >= bufferedText.length) {
+    let common = 0;
+    while (common < bufferedText.length && common < incomingChunk.length && bufferedText[common] === incomingChunk[common]) {
+      common++;
+    }
+    if (common >= Math.floor(bufferedText.length * 0.75)) {
+      return incomingChunk.slice(common);
+    }
   }
 
   // 3. Stale snapshot (buffer already starts with chunk)

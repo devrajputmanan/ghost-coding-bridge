@@ -71,24 +71,43 @@
     function appendOrDiffText(text, state) {
         if (!text || typeof text !== "string") return null;
 
+        // Strip stray metadata UUID chains before tracking/diffing
+        const sanitized = text.replace(/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})+/gi, "");
+        if (!sanitized) return null;
+
         // Exact duplicate of tracked cumulative text
-        if (state.text && text === state.text) return null;
+        if (state.text && sanitized === state.text) return null;
 
         // Cumulative snapshot extending previous text
-        if (state.text && text.length > state.text.length && text.startsWith(state.text)) {
-            const delta = text.slice(state.text.length);
-            state.text = text;
+        if (state.text && sanitized.length > state.text.length && sanitized.startsWith(state.text)) {
+            const delta = sanitized.slice(state.text.length);
+            state.text = sanitized;
             return delta;
         }
 
         // Stale snapshot that is already contained in tracked text
-        if (state.text && state.text.startsWith(text)) {
+        if (state.text && state.text.startsWith(sanitized)) {
             return null;
         }
 
-        // Delta chunk to append
-        state.text += text;
-        return text;
+        // Dominant common prefix recovery (>= 70% overlap):
+        // Treat slightly diverged cumulative snapshots as an extension of the common prefix
+        // instead of duplicating the entire string into state.text
+        if (state.text && sanitized.length >= state.text.length) {
+            let common = 0;
+            while (common < state.text.length && common < sanitized.length && state.text[common] === sanitized[common]) {
+                common++;
+            }
+            if (common >= Math.floor(state.text.length * 0.7)) {
+                const delta = sanitized.slice(common);
+                state.text = sanitized;
+                return delta || null;
+            }
+        }
+
+        // Delta chunk to append (for incremental deltas)
+        state.text += sanitized;
+        return sanitized;
     }
 
     function extractTextChunks(data, lastCumulative) {
@@ -135,10 +154,27 @@
         }
 
         // 3. Patch operation: {"p": "/message/content/parts/0", "v": "..."}
-        if (data.p && typeof data.v === "string" && data.v.length > 0) {
-            if (data.p.includes("parts") || data.p.includes("content") || data.p.includes("text")) {
-                const delta = appendOrDiffText(data.v, lastCumulative);
-                if (delta) out.push(delta);
+        if (typeof data.p === "string") {
+            const path = data.p;
+            // Explicitly exclude metadata, citations, references, author, status, and content_type
+            const isMetadataOrCitation =
+                path.includes("metadata") ||
+                path.includes("reference") ||
+                path.includes("citation") ||
+                path.includes("content_type") ||
+                path.includes("author") ||
+                path.includes("status") ||
+                path.includes("user_context");
+
+            // Must match /message/content/parts/<index>
+            if (!isMetadataOrCitation && /^\/message\/content\/parts(?:\/\d+)?(?:\/.*)?$/.test(path)) {
+                const textVal = typeof data.v === "string" ? data.v : (typeof data.d === "string" ? data.d : "");
+                // Discard pure UUID strings (e.g. metadata IDs that leaked through path)
+                const isUuidOnly = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(textVal.trim());
+                if (textVal && !isUuidOnly) {
+                    const delta = appendOrDiffText(textVal, lastCumulative);
+                    if (delta) out.push(delta);
+                }
             }
             return out;
         }
@@ -148,7 +184,10 @@
         if (message && message.author?.role === "assistant" && message.content) {
             const parts = message.content.parts;
             if (Array.isArray(parts)) {
-                const fullText = parts.filter(p => typeof p === "string").join("");
+                const fullText = parts
+                    .filter(p => typeof p === "string")
+                    .map(p => p.replace(/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})+/gi, ""))
+                    .join("");
                 const delta = appendOrDiffText(fullText, lastCumulative);
                 if (delta) out.push(delta);
             }

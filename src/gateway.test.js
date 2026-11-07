@@ -346,6 +346,15 @@ describe("Gateway: parseToolCallJson", () => {
     const parsed = parseToolCallJson(truncated);
     assert.equal(parsed, null);
   });
+
+  test("repairs tool call candidate with stray metadata UUID chains before keys", () => {
+    const rawWithUuids = '<escape><tool_call>{"cf0f5efc-cf43-4bb9-b038-2013d585d04e7727a089-30d6-4ae4-8582-8d7f1d2e55dc6a90ceaa-e89a-4831-b3c8-f563ca4359d7536eb80b-0dc9-420a-b4dd-4006135fe2d7name":"Bash","input":{"command":"cd workers/media && pnpm exec wrangler whoami","timeout":60000}}</tool_call></escape>';
+    const parsed = parseToolCallJson(rawWithUuids);
+    assert.ok(parsed);
+    assert.equal(parsed.name, "Bash");
+    assert.equal(parsed.input.command, "cd workers/media && pnpm exec wrangler whoami");
+    assert.equal(parsed.input.timeout, 60000);
+  });
 });
 
 describe("Gateway: parseToolCallsFromText", () => {
@@ -432,6 +441,15 @@ describe("Gateway: parseToolCallsFromText", () => {
     assert.equal(result.toolCalls[0].input.file_path, "/home/user/workspace/app/worker/src/index.js");
     assert.ok(result.toolCalls[0].input.old_string.includes("SELECT * FROM files WHERE slug = ? AND is_public = 1"));
     assert.ok(result.toolCalls[0].input.new_string.includes("SELECT * FROM files WHERE slug = ?"));
+  });
+
+  test("cleans user-facing text and strips stray metadata UUIDs from response", () => {
+    const raw = "I will check database tables.6aa46b77-1b70-4b7b-b889-cd28c0e4eef747e246ab-d5d6-4e64-b023-ac4afe3ebcbdHere is the plan:\n<tool_call>{\"name\":\"Bash\",\"input\":{\"command\":\"wrangler d1 list\"}}</tool_call>";
+    const result = parseToolCallsFromText(raw);
+    assert.equal(result.toolCalls.length, 1);
+    assert.equal(result.toolCalls[0].name, "Bash");
+    assert.equal(result.text, "I will check database tables.Here is the plan:");
+    assert.ok(!result.text.includes("6aa46b77"));
   });
 });
 
@@ -527,6 +545,14 @@ describe("Gateway: deduplicateChunk", () => {
     const buf = "Hello";
     const chunk = "Hello world";
     assert.equal(deduplicateChunk(buf, chunk), " world");
+  });
+
+  test("recovers from slightly updated snapshot using dominant common prefix", () => {
+    const buf = "You're right that you previously shared Cloudflare credentials.";
+    const chunk = "You're right that you previously shared Cloudflare credentials! And here are the steps.";
+    // buf and chunk share 63 of 64 chars (>75%)
+    const clean = deduplicateChunk(buf, chunk);
+    assert.equal(clean, "! And here are the steps.");
   });
 });
 
