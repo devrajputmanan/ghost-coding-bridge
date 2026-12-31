@@ -1,6 +1,6 @@
 {
   "name": "ghost-coding-bridge",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Local bridge connecting CLI coding agents (Claude Code, Cursor, Aider) to browser-based AI chats (Claude.ai, ChatGPT, Gemini, DeepSeek)",
   "type": "module",
   "license": "MIT",
