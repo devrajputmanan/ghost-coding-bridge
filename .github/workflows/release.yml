@@ -45,7 +45,7 @@ jobs:
       - name: Check out release
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Create GitHub Release
         env:
