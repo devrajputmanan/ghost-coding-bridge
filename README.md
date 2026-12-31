@@ -4,6 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/devrajputmanan/ghost-coding-bridge/blob/main/CONTRIBUTING.md)
 [![Version](https://img.shields.io/badge/version-1.0.0-informational.svg)](https://github.com/devrajputmanan/ghost-coding-bridge/blob/main/CHANGELOG.md)
+[![CI](https://github.com/devrajputmanan/ghost-coding-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/devrajputmanan/ghost-coding-bridge/actions/workflows/ci.yml)
 
 See the [v1.0.0 changelog](CHANGELOG.md) for the release baseline.
 
@@ -62,7 +63,7 @@ flowchart TD
 ```bash
 git clone https://github.com/devrajputmanan/ghost-coding-bridge.git
 cd ghost-coding-bridge
-npm install
+npm ci
 npm start
 ```
 The gateway server starts on `http://127.0.0.1:4317`.
@@ -178,6 +179,8 @@ Looking to contribute? Here are key active initiatives where Ghost Coding Bridge
 ---
 
 ## 🔒 Security & Privacy
+
+Please review the [Security Policy](SECURITY.md) before reporting a vulnerability. Do not post credentials, browser cookies, session identifiers, or private conversation data in public issues.
 
 - **Localhost Only:** The server binds exclusively to `127.0.0.1`. Never expose this port to public networks.
 - **Sandboxed Operations:** File operations and diffs are strictly validated against project boundaries to prevent directory traversal (`..`) or symlink escapes.
