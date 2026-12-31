@@ -1,10 +1,10 @@
 {
   "name": "ghost-coding-bridge",
   "version": "0.1.0",
-  "description": "Zero-token local bridge connecting CLI coding agents (Claude Code, Cursor, Aider) to browser-based AI chats (Claude.ai, ChatGPT, Gemini, DeepSeek)",
+  "description": "Local bridge connecting CLI coding agents (Claude Code, Cursor, Aider) to browser-based AI chats (Claude.ai, ChatGPT, Gemini, DeepSeek)",
   "type": "module",
   "license": "MIT",
-  "author": "Manan Rajput <mananarajputko@gmail.com>",
+  "author": "devrajputmanan",
   "repository": {
     "type": "git",
     "url": "https://github.com/devrajputmanan/ghost-coding-bridge.git"
@@ -21,8 +21,7 @@
     "gemini",
     "deepseek",
     "coding-agent",
-    "developer-tools",
-    "zero-token"
+    "developer-tools"
   ],
   "scripts": {
     "start": "node src/server.js",
