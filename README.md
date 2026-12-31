@@ -4,23 +4,26 @@
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/devrajputmanan/ghost-coding-bridge/blob/main/CONTRIBUTING.md)
 
-A local, bi-directional development bridge connecting CLI coding agents (**Claude Code CLI**, Cursor, Aider) directly to web-based AI interfaces (**Claude.ai**, **ChatGPT**, **Gemini**, and **DeepSeek**) with **zero token billing** and native local tool calling.
+A local, bi-directional development bridge connecting CLI coding agents (**Claude Code CLI**, Cursor, Aider) to web-based AI interfaces (**Claude.ai**, **ChatGPT**, **Gemini**, and **DeepSeek**) using your existing browser sessions and native local tool calling.
+
+> **Cost note:** The bridge itself does not charge per token, but use of a web AI service is still subject to that provider's plan, usage limits, and terms. It does not provide guaranteed free or unlimited model access.
 
 ---
 
 ## ⚡ Features
 
-- 🆓 **Zero Token Cost:** Drive high-powered CLI coding agents using your existing free or subscription web accounts instead of expensive per-token API billing.
-- 🔌 **Native Anthropic Compatibility:** Exposes `POST /v1/messages` and `GET /v1/models` — plug-and-play with Claude Code CLI and standard Anthropic SDK tooling.
-- 🌐 **Multi-Provider Web Routing:**
-  - 🟣 **Claude.ai** (Claude Sonnet 3.5 / 3.7)
-  - 🟢 **ChatGPT** (GPT-4o, o1, o3) via direct network-level SSE stream interception
-  - 🔵 **Google Gemini** (Gemini 2.5 / Gemma models) with streaming DOM delta extraction
-  - 🐋 **DeepSeek** (DeepSeek V3 & R1 reasoning models)
-- 🛠️ **Full Local Tool Execution:** Translates CLI agent tool definitions (`Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep`) into bridge directives and emits native Anthropic `tool_use` SSE events for local shell execution.
-- 🛡️ **Anti-Bot & Rate-Limit Shielding:** Human-like randomized keystroke pauses, authentic pointer event sequences, and composer state polling to prevent web provider bot detection.
-- 🔧 **Stream Auto-Repair & Truncation Shield:** Automatically recovers unclosed `<tool_call>` tags, fixes malformed regex escapes in shell commands, and shields agents from premature termination.
-- 🧰 **Built-in Parser CLI:** Standalone utility (`npm run parse`) to test and verify model text against tool parser routines.
+- 🌐 **Browser-session routing:** Send prompts to supported AI web interfaces using sessions you are already signed into.
+- 🔌 **Anthropic-compatible gateway:** Exposes `POST /v1/messages` and `GET /v1/models` for compatible CLI clients and SDK tooling.
+- 🌐 **Multi-provider web routing:**
+  - 🟣 **Claude.ai**
+  - 🟢 **ChatGPT**
+  - 🔵 **Google Gemini**
+  - 🐋 **DeepSeek**
+- 🛠️ **Local tool execution:** Translates CLI agent tool definitions (`Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep`) into bridge directives and emits Anthropic `tool_use` SSE events for local execution.
+- 🔧 **Stream auto-repair:** Recovers selected malformed tool-call output and handles stream truncation cases.
+- 🧰 **Built-in parser CLI:** Standalone utility (`npm run parse`) to test and verify model text against tool parser routines.
+
+**Provider compatibility and availability can change.** Use the supported interfaces in accordance with each provider's terms and usage limits. This project does not bypass authentication, subscriptions, rate limits, or provider safeguards.
 
 ---
 
@@ -66,7 +69,7 @@ The gateway server starts on `http://127.0.0.1:4317`.
 1. Open Google Chrome and go to `chrome://extensions`.
 2. Enable **Developer mode** (toggle in the upper right).
 3. Click **Load unpacked** and select the `chrome_extension/` directory from this repository.
-4. Navigate to your desired AI chat interface in Chrome:
+4. Navigate to a supported AI chat interface in Chrome:
    - [claude.ai](https://claude.ai)
    - [chat.deepseek.com](https://chat.deepseek.com)
    - [gemini.google.com](https://gemini.google.com)
@@ -79,25 +82,24 @@ The gateway server starts on `http://127.0.0.1:4317`.
 ### 3. Launch Claude Code CLI
 
 #### Direct Base URL (Recommended)
-Point Claude Code directly to Ghost Coding Bridge:
+
+Point Claude Code to Ghost Coding Bridge:
 
 ```bash
 export ANTHROPIC_BASE_URL="http://127.0.0.1:4317"
 export ANTHROPIC_API_KEY="local-dummy-key"
 
-# Launch in your project directory:
-claude --dangerously-skip-permissions
-# OR
+# Start with a permission mode that keeps review in the loop:
 claude --permission-mode accept-edits
-# OR
+# Or use plan mode:
 claude --permission-mode plan
 ```
 
+Commands executed by the agent run with your local user permissions. Review the commands and file changes the agent proposes. Avoid `--dangerously-skip-permissions` unless you fully understand and accept the risks.
+
 #### Via OmniRoute
-If you use [OmniRoute](https://github.com/danny-avila/omniroute), configure an Anthropic-compatible provider pointing to `http://127.0.0.1:4317/v1`:
-```bash
-omniroute launch --model anthropic-compatible-lcb/claude-sonnet-4-6 --dangerously-skip-permissions
-```
+
+If you use [OmniRoute](https://github.com/danny-avila/omniroute), configure an Anthropic-compatible provider pointing to `http://127.0.0.1:4317/v1` and use your preferred permission mode.
 
 ---
 
@@ -109,6 +111,7 @@ omniroute launch --model anthropic-compatible-lcb/claude-sonnet-4-6 --dangerousl
 | `REPEAT_FIRST_PROMPT_FEATURE` | `false` | **Session Context Shield:** When `false` (default with `npm start`), the initial prompt message with full tool schemas is pasted **only once originally** at the start of each Claude Code session. Subsequent turns, subagent calls, and compactions in that session never repeat the initial schema or conversation history, preventing ChatGPT "message was too long" errors. Set to `true` (`REPEAT_FIRST_PROMPT_FEATURE=true npm start`) to preserve legacy behavior. |
 
 ### Session Lifecycle & Reset
+
 - **Starting a New Session:** When you start a fresh Claude Code CLI session (`claude` in terminal), Ghost Coding Bridge automatically detects the new session ID and pastes the original first prompt with tool schemas.
 - **In-Browser Reset:** Clicking **"New Chat / Reset"** in the browser extension overlay panel resets the active session state on both the browser and daemon.
 - **API Reset:** Send `POST /v1/session/reset` or `POST /api/session/reset` to programmatically clear session state.
@@ -118,7 +121,7 @@ omniroute launch --model anthropic-compatible-lcb/claude-sonnet-4-6 --dangerousl
 ## 💡 Best Practices
 
 - **Thread Rotation:** For extended agent sessions (25+ turns), browser DOM memory can grow. Click **"New Chat / Reset"** in the extension popup or start a new chat in the web UI to clear DOM bloat without interrupting your terminal session.
-- **Permission Modes:** Works seamlessly with `--dangerously-skip-permissions`, `accept-edits`, and `plan` modes.
+- **Permission Modes:** Prefer permission modes that let you review edits and commands. The bridge does not make local tool execution risk-free.
 - **Provider Switching:** You can have multiple browser tabs open (e.g. Gemini and Claude). The gateway automatically routes requests to the tab matching the requested model family, or defaults to your active tab.
 
 ---
@@ -143,7 +146,7 @@ Looking to contribute? Here are key active initiatives where Ghost Coding Bridge
 
 ### 1. 🤖 Multi-Agent & Cross-Provider Orchestration
 - [ ] **Concurrent Agent Sessions:** Allow multiple CLI agents (e.g., Claude Code, Cursor, and Aider) to operate simultaneously by multiplexing requests to dedicated provider tabs.
-- [ ] **Dynamic Provider Failover:** Automatic fallback routing to alternative browser tabs (e.g., failing over from Claude to DeepSeek R1 or Gemini 2.5) if a provider hits web rate limits.
+- [ ] **Dynamic Provider Failover:** Automatic fallback routing to alternative browser tabs (e.g., failing over from Claude to DeepSeek R1 or Gemini 2.5) when a provider is unavailable or has reached a usage limit.
 - [ ] **Specialized Model Formatting:** Auto-tune tool instruction payloads per provider (e.g., XML tool calls for Claude, compact JSON for ChatGPT, markdown code blocks for DeepSeek).
 
 ### 2. 💬 `/btw` Tag & Side-Channel Steering Support
@@ -151,7 +154,7 @@ Looking to contribute? Here are key active initiatives where Ghost Coding Bridge
 - [ ] **Mid-Session Steering Prompts:** Allow user injection of live guidance directly through the browser overlay panel into the active agent loop.
 
 ### 3. 📊 In-Browser Context HUD & Real-Time Visualization
-- [ ] **Live Execution Badges:** Render real-time status chips in the web interface (e.g., `⚡ Running Bash: git status`, `📝 Editing file (3 hunks)`, `✅ Completed`) so you can watch CLI agent actions unfold visually.
+- [ ] **Live Execution Badges:** Render real-time status chips in the web interface (e.g. `⚡ Running Bash: git status`, `📝 Editing file (3 hunks)`, `✅ Completed`) so you can watch CLI agent actions unfold visually.
 - [ ] **Diff & Patch Inspector:** In-browser modal to inspect unified diffs and proposed changes with syntax highlighting before execution.
 - [ ] **Turn & Context Health Meter:** Visual overlay showing active session turns, DOM payload size, and recommendations for thread rotation.
 
@@ -176,6 +179,7 @@ Looking to contribute? Here are key active initiatives where Ghost Coding Bridge
 - **Localhost Only:** The server binds exclusively to `127.0.0.1`. Never expose this port to public networks.
 - **Sandboxed Operations:** File operations and diffs are strictly validated against project boundaries to prevent directory traversal (`..`) or symlink escapes.
 - **User Execution:** Commands run directly in your local user shell. Always inspect commands before approving or running with skip-permissions flags.
+- **Provider Terms:** Browser-session use remains subject to each provider's terms, plan limits, and technical restrictions. Do not use this project to evade safeguards or usage limits.
 
 ---
 
