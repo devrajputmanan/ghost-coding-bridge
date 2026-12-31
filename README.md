@@ -3,6 +3,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/devrajputmanan/ghost-coding-bridge/blob/main/CONTRIBUTING.md)
+[![Version](https://img.shields.io/badge/version-1.0.0-informational.svg)](https://github.com/devrajputmanan/ghost-coding-bridge/blob/main/CHANGELOG.md)
+
+See the [v1.0.0 changelog](CHANGELOG.md) for the release baseline.
 
 A local, bi-directional development bridge connecting CLI coding agents (**Claude Code CLI**, Cursor, Aider) to web-based AI interfaces (**Claude.ai**, **ChatGPT**, **Gemini**, and **DeepSeek**) using your existing browser sessions and native local tool calling.
 
