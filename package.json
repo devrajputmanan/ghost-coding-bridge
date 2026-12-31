@@ -38,7 +38,7 @@
     "better-sqlite3": "^11.8.1",
     "diff": "^7.0.0",
     "express": "^4.22.3",
-    "playwright": "^1.64.1",
+    "playwright": "^1.66.1",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "ws": "^8.23.4"
