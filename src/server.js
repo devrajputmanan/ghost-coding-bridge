@@ -418,8 +418,8 @@ function executeCommand(command, cwd) {
   });
 }
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, version: "0.1.0" }));
-app.get("/api/bootstrap", (_req, res) => res.json({ token, version: "0.1.0" }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, version: "1.0.0" }));
+app.get("/api/bootstrap", (_req, res) => res.json({ token, version: "1.0.0" }));
 
 app.get("/api/projects", (_req, res) => {
   const projects = db.prepare("SELECT id, name, root_path AS rootPath, created_at AS createdAt FROM projects ORDER BY created_at DESC").all();
