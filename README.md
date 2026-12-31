@@ -128,7 +128,7 @@ If you use [OmniRoute](https://github.com/danny-avila/omniroute), configure an A
 
 ## 🧪 Testing
 
-Run the automated test suite (96 unit and integration tests):
+Run the automated unit and integration test suite:
 ```bash
 npm test
 ```
